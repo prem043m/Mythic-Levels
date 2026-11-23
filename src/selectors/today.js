@@ -33,6 +33,7 @@ import { ROUTES } from '@/config/routes'
  * @property {string} [focus] - recommender `focus`
  * @property {number} [stageDay] - recommender `stageDay`
  * @property {number} [estimatedMinutes] - recommender `minutes`, omitted if absent
+ * @property {boolean} [scaffold] - recommender `scaffold`: true marks the lighter variant of a stage
  * @property {PrimaryAction} [primaryAction]
  * @property {GateSummary} [gate]
  * @property {ProgressSummary} progress
@@ -48,7 +49,7 @@ const KIND_TO_STATE = {
   'next-gate': 'gate-complete',
 }
 
-function resolvePrimaryAction(state, kind, gate) {
+function resolvePrimaryAction(state, kind, gate, scaffold = false) {
   if (state === 'loading') return undefined
   if (state === 'error') return { label: 'Try again', route: ROUTES.world }
   if (state === 'locked') return { label: 'Review', route: '/review' }
@@ -70,6 +71,12 @@ function resolvePrimaryAction(state, kind, gate) {
     if (kind === 're-entry') {
       return {
         label: 'Start small',
+        route: gate ? ROUTES.gate(gate.id) : ROUTES.journey,
+      }
+    }
+    if (kind === 'stage') {
+      return {
+        label: scaffold ? 'Begin lighter step' : 'Begin quest',
         route: gate ? ROUTES.gate(gate.id) : ROUTES.journey,
       }
     }
@@ -193,7 +200,8 @@ export function selectToday(state, dateKey, options = {}) {
     effectiveState = KIND_TO_STATE[recommendation.kind]
   }
 
-  const primaryAction = resolvePrimaryAction(effectiveState, recommendation?.kind, gate)
+  const scaffold = Boolean(recommendation?.scaffold)
+  const primaryAction = resolvePrimaryAction(effectiveState, recommendation?.kind, gate, scaffold)
 
   const viewModel = {
     state: effectiveState,
@@ -208,6 +216,7 @@ export function selectToday(state, dateKey, options = {}) {
   if (typeof recommendation?.minutes === 'number' && recommendation.minutes > 0) {
     viewModel.estimatedMinutes = recommendation.minutes
   }
+  if (scaffold) viewModel.scaffold = true
   if (primaryAction) viewModel.primaryAction = primaryAction
   if (gate) {
     viewModel.gate = {

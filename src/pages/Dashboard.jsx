@@ -3,6 +3,10 @@ import { useGameStore } from '@/store/useGameStore'
 import { getGateMastery } from '@/services/progression/engine'
 import { recommendNextPractice } from '@/services/progression/recommend'
 import { levelFromXp } from '@/services/progression/xp'
+import { selectToday } from '@/selectors/today'
+import { todayKey } from '@/utils/dates'
+import { TodayCard } from '@/components/TodayCard'
+import { ProgressStrip } from '@/components/ProgressStrip'
 import {
   ArcanaOverview, CurrentJourneyPanel, DailyQuestPreview, MilestonePanel, WorldTreePreview,
 } from '@/components/WorldChamber'
@@ -15,6 +19,8 @@ export default function Dashboard() {
   const recommendation = recommendNextPractice(game)
   const mastery = gate ? getGateMastery(game, gate.id).mastery : 0
   const level = levelFromXp(player.xp)
+  const today = selectToday(game, todayKey())
+
   return (
     <div className="world-chamber-page">
       <section className="chamber-introduction">
@@ -27,6 +33,12 @@ export default function Dashboard() {
       </section>
       <ArcanaOverview game={game} />
       <WorldTreePreview game={game} />
+      {today.state === 'ready' && (
+        <div className="chamber-today-wrap mb-6 flex flex-col gap-4">
+          <TodayCard viewModel={today} />
+          <ProgressStrip progress={today.progress} arcanaId={today.gate?.arcanaId} />
+        </div>
+      )}
       <div className="chamber-lower-grid">
         <CurrentJourneyPanel game={game} gate={gate} mastery={mastery} recommendation={recommendation} />
         <DailyQuestPreview game={game} recommendation={recommendation} />

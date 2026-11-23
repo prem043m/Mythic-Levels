@@ -70,6 +70,8 @@ describe('Dashboard and Selector integrity guard', () => {
   const targetFiles = [
     path.resolve(process.cwd(), 'src/pages/Dashboard.jsx'),
     path.resolve(process.cwd(), 'src/selectors/today.js'),
+    path.resolve(process.cwd(), 'src/components/TodayCard.jsx'),
+    path.resolve(process.cwd(), 'src/components/ProgressStrip.jsx'),
   ]
 
   it('ensures target files exist and are scanned', () => {
@@ -93,5 +95,33 @@ describe('Dashboard and Selector integrity guard', () => {
     expect(FORBIDDEN_PATTERNS.some((p) => p.regexes.some((r) => r.test(dummyBadMastery)))).toBe(true)
     expect(FORBIDDEN_PATTERNS.some((p) => p.regexes.some((r) => r.test(dummyBadStreak)))).toBe(true)
     expect(FORBIDDEN_PATTERNS.some((p) => p.regexes.some((r) => r.test(dummyBadUnlock)))).toBe(true)
+  })
+
+  it('fails if banned guilt or pressure copy appears in TodayCard, ProgressStrip, or Dashboard', () => {
+    const BANNED_COPY = [
+      /\blost\b/i,
+      /\bmissed\b/i,
+      /don't break/i,
+      /streak will/i,
+      /expires in/i,
+      /time left/i,
+      /countdown/i,
+    ]
+
+    const filesToCheck = [
+      path.resolve(process.cwd(), 'src/pages/Dashboard.jsx'),
+      path.resolve(process.cwd(), 'src/components/TodayCard.jsx'),
+      path.resolve(process.cwd(), 'src/components/ProgressStrip.jsx'),
+    ]
+
+    for (const filePath of filesToCheck) {
+      const content = fs.readFileSync(filePath, 'utf8')
+      for (const pattern of BANNED_COPY) {
+        expect(
+          pattern.test(content),
+          `Found banned copy pattern ${pattern} in ${path.basename(filePath)}`,
+        ).toBe(false)
+      }
+    }
   })
 })

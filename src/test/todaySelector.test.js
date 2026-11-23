@@ -3,6 +3,7 @@ import { selectToday } from '@/selectors/today'
 import {
   createFirstTimeUserFixture,
   createStageFixture,
+  createScaffoldStageFixture,
   createReEntryFixture,
   createReviseFixture,
   createRitualFixture,
@@ -34,6 +35,21 @@ describe('selectToday selector', () => {
       name: 'The Gremlin of Flickering Thoughts',
       arcanaId: 'beast',
     })
+  })
+
+  it('maps scaffolded stage kind to ready state with Begin lighter step action and scaffold flag', () => {
+    const { game, dateKey, expected } = createScaffoldStageFixture()
+    const vm = selectToday(game, dateKey)
+
+    expect(vm.state).toBe(expected.state)
+    expect(vm.kind).toBe(expected.kind)
+    expect(vm.scaffold).toBe(true)
+    expect(vm.primaryAction).toEqual({
+      label: expected.primaryActionLabel,
+      route: expected.route,
+    })
+    expect(vm.title).toMatch(/A lighter start:/)
+    expect(vm.estimatedMinutes).toBeGreaterThan(0)
   })
 
   it('maps re-entry kind to ready state with Start small action', () => {

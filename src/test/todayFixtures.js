@@ -41,6 +41,30 @@ export function createStageFixture() {
 }
 
 /**
+ * Creates a state where a scaffolded lighter variant of the stage is recommended.
+ */
+export function createScaffoldStageFixture() {
+  const game = newPlayer()
+  const gate = getGateById('beast-01')
+  const played = playStages(game, gate, { from: 1, to: 1, perDay: 1, start: '2026-02-28' })
+  played.progress.streak.lastActiveDate = '2026-02-28'
+  played.progress.gates['beast-01'].drafts = {
+    2: { attempts: 2, evaluation: { feedback: ['Needs more specific detail.'] } },
+  }
+  return {
+    game: played,
+    dateKey: '2026-03-01',
+    expected: {
+      state: 'ready',
+      kind: 'stage',
+      scaffold: true,
+      primaryActionLabel: 'Begin lighter step',
+      route: '/gate/beast-01',
+    },
+  }
+}
+
+/**
  * Creates a state where the player was away >= 3 days, triggering re-entry.
  */
 export function createReEntryFixture() {
