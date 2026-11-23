@@ -17,6 +17,7 @@ import { VerifyEmail, ForgotPassword, ResetPassword } from '@/pages/AuthPages'
 import { useReminder } from '@/hooks/useReminder'
 import { Journal, Analytics, Profile } from '@/pages/Others'
 import WorldLayout from '@/components/WorldLayout'
+import { shouldLoadPlayerSave } from '@/config/routes'
 
 const isDevelopment = import.meta.env.MODE === 'development'
 const EvaluationLab = isDevelopment
@@ -49,8 +50,8 @@ function Shell() {
 export default function App() {
   const load = useGameStore((s) => s.load)
   const status = useGameStore((s) => s.status)
-  const evaluationLabOnly = isDevelopment && window.location.hash === '#/evaluation-test'
-  useEffect(() => { if (!evaluationLabOnly) load() }, [load, evaluationLabOnly])
+  const loadPlayerSave = shouldLoadPlayerSave(window.location.hash, isDevelopment)
+  useEffect(() => { if (loadPlayerSave) load() }, [load, loadPlayerSave])
   return (
     <MotionConfig reducedMotion="user">
     <HashRouter>

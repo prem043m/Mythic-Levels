@@ -22,3 +22,8 @@ export const ARCANA_IDS = ['beast', 'human', 'sage']
 export function isArcanaId(value) {
   return ARCANA_IDS.includes(value)
 }
+
+export function shouldLoadPlayerSave(hash, isDevelopment) {
+  const routePath = hash.replace(/^#/, '').split('?', 1)[0].replace(/\/+$/, '')
+  return !isDevelopment || routePath !== '/evaluation-test'
+}

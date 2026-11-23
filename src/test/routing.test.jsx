@@ -4,7 +4,7 @@ import { MemoryRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { useGameStore } from '@/store/useGameStore'
 import { createInitialState } from '@/services/progression/engine'
 import { createGateProgress } from '@/domain/models'
-import { ROUTES } from '@/config/routes'
+import { ROUTES, shouldLoadPlayerSave } from '@/config/routes'
 import { listGates } from '@/data/catalog'
 import Journey from '@/pages/Journey'
 import Realm from '@/pages/Realm'
@@ -22,6 +22,22 @@ function renderAt(path, element, routePath = path) {
 
 beforeEach(() => {
   useGameStore.setState({ game: createInitialState({ name: 'Routing test' }) })
+})
+
+describe('hash route save loading', () => {
+  it.each([
+    ['exact Evaluation Lab hash', '#/evaluation-test', false],
+    ['Evaluation Lab hash with query parameters', '#/evaluation-test?case=H08&mode=review', false],
+    ['Evaluation Lab hash with trailing slash', '#/evaluation-test/', false],
+    ['normal player route', '#/dashboard', true],
+    ['unknown hash route', '#/not-a-route', true],
+  ])('does %s %s trigger player-save loading', (_label, hash, expected) => {
+    expect(shouldLoadPlayerSave(hash, true)).toBe(expected)
+  })
+
+  it('keeps player-save loading enabled outside development', () => {
+    expect(shouldLoadPlayerSave('#/evaluation-test?case=H08', false)).toBe(true)
+  })
 })
 
 describe('journey routing foundation', () => {
