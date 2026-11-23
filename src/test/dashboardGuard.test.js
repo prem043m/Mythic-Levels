@@ -72,6 +72,7 @@ describe('Dashboard and Selector integrity guard', () => {
     path.resolve(process.cwd(), 'src/selectors/today.js'),
     path.resolve(process.cwd(), 'src/components/TodayCard.jsx'),
     path.resolve(process.cwd(), 'src/components/ProgressStrip.jsx'),
+    path.resolve(process.cwd(), 'src/components/WorldHeader.jsx'),
   ]
 
   it('ensures target files exist and are scanned', () => {
@@ -112,6 +113,7 @@ describe('Dashboard and Selector integrity guard', () => {
       path.resolve(process.cwd(), 'src/pages/Dashboard.jsx'),
       path.resolve(process.cwd(), 'src/components/TodayCard.jsx'),
       path.resolve(process.cwd(), 'src/components/ProgressStrip.jsx'),
+      path.resolve(process.cwd(), 'src/components/WorldHeader.jsx'),
     ]
 
     for (const filePath of filesToCheck) {
