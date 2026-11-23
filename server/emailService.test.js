@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
-import { createEmailProvider, createResendEmailProvider, createSmtpEmailProvider, validateEmailConfig, EmailDeliveryError } from './emailService.js'
+import { createEmailProvider, createResendEmailProvider, createSmtpEmailProvider, validateEmailConfig, EmailDeliveryError, classify } from './emailService.js'
 
 test('mock email provider accepts without exposing secrets in logs', async () => {
   const provider = createEmailProvider({ EMAIL_PROVIDER: 'mock' })
@@ -107,3 +107,39 @@ test('authenticated SMTP fails closed when TLS is unavailable', async () => {
     await new Promise((resolve) => server.close(resolve))
   }
 })
+
+test('classifies errors by structured code and SMTP protocol prefixes, not random message digits', () => {
+  // Connection errors containing port numbers with 4xx or 5xx digits
+  const connectionPort57090 = new Error('connect EACCES 127.0.0.1:57090')
+  connectionPort57090.code = 'EACCES'
+  assert.equal(classify(connectionPort57090), 'connection')
+
+  const connectionPort50421 = { message: 'connect ECONNREFUSED 127.0.0.1:50421', code: 'ECONNREFUSED' }
+  assert.equal(classify(connectionPort50421), 'connection')
+
+  const connectionPort45000 = new Error('connect EADDRNOTAVAIL 127.0.0.1:45000')
+  connectionPort45000.code = 'EADDRNOTAVAIL'
+  assert.equal(classify(connectionPort45000), 'connection')
+
+  // Real SMTP rejections (4xx / 5xx)
+  const smtp550 = new Error('smtp 550: 5.1.1 User unknown')
+  assert.equal(classify(smtp550), 'rejected')
+
+  const smtp421 = new Error('smtp 421: 4.4.2 Service unavailable')
+  assert.equal(classify(smtp421), 'rejected')
+
+  const smtpCodeStructured = { message: 'Mailbox full', smtpCode: 552 }
+  assert.equal(classify(smtpCodeStructured), 'rejected')
+
+  // Authentication failures
+  const smtp535 = new Error('smtp 535: 5.7.8 Authentication credentials invalid')
+  assert.equal(classify(smtp535), 'authentication')
+
+  // Timeout failures
+  const timeoutErr = new Error('smtp-timeout')
+  assert.equal(classify(timeoutErr), 'timeout')
+
+  const etimedoutErr = { message: 'connection timed out to 10.0.0.1:25', code: 'ETIMEDOUT' }
+  assert.equal(classify(etimedoutErr), 'timeout')
+})
+

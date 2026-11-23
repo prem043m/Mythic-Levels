@@ -62,11 +62,30 @@ export function createMockEmailProvider() {
   }
 }
 
-function classify(error) {
-  const message = String(error?.message || error)
-  if (/auth|535|authentication/i.test(message)) return 'authentication'
-  if (/timeout|timed out/i.test(message)) return 'timeout'
-  if (/reject|5\d\d|4\d\d/i.test(message)) return 'rejected'
+export function classify(error) {
+  const code = error?.code || error?.status || error?.smtpCode
+  const message = String(error?.message || error || '')
+
+  if (code === 'ETIMEDOUT' || /timeout|timed out|smtp-timeout/i.test(message)) return 'timeout'
+  if (code === 535 || /\bsmtp\s+535\b/i.test(message) || /authentication failed|auth failed/i.test(message)) return 'authentication'
+
+  // Network / OS level connection failures
+  if (
+    ['ECONNREFUSED', 'EACCES', 'ENOTFOUND', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL', 'EPIPE'].includes(code)
+    || /connect\s+(?:EACCES|ECONNREFUSED|ENOTFOUND|ETIMEDOUT)|smtp-closed|smtp-tls-required|getaddrinfo/i.test(message)
+  ) {
+    return 'connection'
+  }
+
+  // Real SMTP protocol rejections (4xx or 5xx, or explicitly rejected)
+  if (
+    (typeof code === 'number' && code >= 400 && code < 600)
+    || /\bsmtp\s+[45]\d\d\b/i.test(message)
+    || /\breject(?:ed|ion)?\b/i.test(message)
+  ) {
+    return 'rejected'
+  }
+
   return 'connection'
 }
 
