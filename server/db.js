@@ -5,6 +5,7 @@ import { resolveSessionTtlSeconds } from './securityConfig.js'
 
 export function migrateDb(db, sessionTtlSeconds = resolveSessionTtlSeconds()) {
   const ttlSeconds = resolveSessionTtlSeconds(sessionTtlSeconds)
+  db.exec('pragma foreign_keys = on')
   db.exec(`
     create table if not exists users(id integer primary key, username text unique not null, salt text not null, hash text not null, created_at text not null, email text, email_verified_at text);
     create table if not exists tokens(hash text primary key, user_id integer not null, created_at text not null, expires_at text not null);
@@ -43,7 +44,111 @@ export function migrateDb(db, sessionTtlSeconds = resolveSessionTtlSeconds()) {
   if (!saveCols.includes('revision')) db.exec('alter table saves add column revision integer not null default 1')
   if (!saveCols.includes('device_id')) db.exec('alter table saves add column device_id text')
   db.exec('create unique index if not exists users_email on users(email)')
+  migrateCommitmentSchema(db)
   return db
+}
+
+function migrateCommitmentSchema(db) {
+  db.exec('begin immediate')
+  try {
+    db.exec(`
+      create table if not exists commitments(
+        id text primary key,
+        user_id integer not null references users(id),
+        gate_id text not null,
+        quest_id text not null,
+        accepted_at text not null,
+        deadline_at text not null,
+        time_zone text not null,
+        status text not null check(status in ('ACTIVE','COMPLETED_ON_TIME','COMPLETED_LATE','MISSED','ABANDONED','EXCUSED')),
+        completed_at text,
+        recovery_for_id text,
+        extension_used integer not null default 0 check(extension_used in (0,1)),
+        created_at text not null,
+        updated_at text not null,
+        check(deadline_at > accepted_at),
+        check(
+          (status in ('COMPLETED_ON_TIME','COMPLETED_LATE') and completed_at is not null)
+          or (status not in ('COMPLETED_ON_TIME','COMPLETED_LATE') and completed_at is null)
+        ),
+        unique(id, user_id),
+        foreign key(recovery_for_id, user_id) references commitments(id, user_id)
+      );
+      create unique index if not exists commitments_one_active_per_user
+        on commitments(user_id) where status='ACTIVE';
+      create index if not exists commitments_user_history
+        on commitments(user_id, accepted_at desc);
+      create trigger if not exists commitments_completion_time_insert
+        before insert on commitments
+        when
+          (new.status='COMPLETED_ON_TIME' and (
+            julianday(new.completed_at) is null
+            or julianday(new.deadline_at) is null
+            or julianday(new.completed_at)>julianday(new.deadline_at)
+          ))
+          or
+          (new.status='COMPLETED_LATE' and (
+            julianday(new.completed_at) is null
+            or julianday(new.deadline_at) is null
+            or julianday(new.completed_at)<=julianday(new.deadline_at)
+          ))
+        begin select raise(abort, 'completion time does not match commitment status'); end;
+      create trigger if not exists commitments_completion_time_update
+        before update on commitments
+        when
+          (new.status='COMPLETED_ON_TIME' and (
+            julianday(new.completed_at) is null
+            or julianday(new.deadline_at) is null
+            or julianday(new.completed_at)>julianday(new.deadline_at)
+          ))
+          or
+          (new.status='COMPLETED_LATE' and (
+            julianday(new.completed_at) is null
+            or julianday(new.deadline_at) is null
+            or julianday(new.completed_at)<=julianday(new.deadline_at)
+          ))
+        begin select raise(abort, 'completion time does not match commitment status'); end;
+
+      create table if not exists commitment_requests(
+        user_id integer not null references users(id),
+        idempotency_key text not null check(length(idempotency_key) between 1 and 128),
+        operation text not null,
+        request_hash text not null check(length(request_hash)=64),
+        response_json text not null check(length(response_json)<=4096),
+        commitment_id text,
+        created_at text not null,
+        primary key(user_id, idempotency_key),
+        foreign key(commitment_id, user_id) references commitments(id, user_id)
+      );
+
+      create table if not exists commitment_events(
+        id text primary key,
+        commitment_id text not null,
+        user_id integer not null references users(id),
+        event_type text not null check(event_type in (
+          'ACCEPTED','EXTENDED','COMPLETED_ON_TIME','COMPLETED_LATE',
+          'MISSED','LATE_REPORT_RECEIVED','ABANDONED','RECOVERY_ACCEPTED'
+        )),
+        recorded_at text not null,
+        idempotency_key text,
+        metadata_json text not null check(length(metadata_json)<=2048),
+        unique(user_id, idempotency_key),
+        foreign key(commitment_id, user_id) references commitments(id, user_id)
+      );
+      create index if not exists commitment_events_history
+        on commitment_events(commitment_id, recorded_at);
+      create trigger if not exists commitment_events_no_update
+        before update on commitment_events
+        begin select raise(abort, 'commitment events are append-only'); end;
+      create trigger if not exists commitment_events_no_delete
+        before delete on commitment_events
+        begin select raise(abort, 'commitment events are append-only'); end;
+    `)
+    db.exec('commit')
+  } catch (error) {
+    db.exec('rollback')
+    throw error
+  }
 }
 
 export function openDb(file = process.env.MYTHIC_DB || 'server/data/mythic.db', sessionTtlSeconds = resolveSessionTtlSeconds()) {

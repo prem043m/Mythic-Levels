@@ -11,9 +11,10 @@
     "test": "vitest run",
     "verify": "npm run lint && npm test && npm run test:server && npm run build",
     "server": "node --no-warnings --env-file-if-exists=.env --import ./server/register.mjs server/index.js",
-    "test:server": "node --no-warnings --import ./server/register.mjs --test server/server.test.js server/mailer.test.js server/emailService.test.js"
+    "test:server": "node --no-warnings --import ./server/register.mjs --test server/server.test.js server/mailer.test.js server/emailService.test.js server/geminiSemanticProvider.test.js server/commitments.test.js"
   },
   "dependencies": {
+    "@google/genai": "3.6.0",
     "framer-motion": "^13.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
