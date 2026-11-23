@@ -1,0 +1,97 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const FORBIDDEN_PATTERNS = [
+  {
+    category: 'XP math',
+    description: 'XP level curves, scaling or XP arithmetic must not appear in dashboard or selector files',
+    regexes: [
+      /1\.12/, // XP curve factor
+      /scaleXp/, // XP scaling helper
+      /\bxp\s*[-+*/]=/,
+      /\bxp\s*[-+*/]\s*\d+/,
+      /remaining\s*-=\s*need/,
+    ],
+  },
+  {
+    category: 'Mastery math',
+    description: 'Mastery completion logic, threshold comparisons, or criteria evaluations must not appear in dashboard or selector files',
+    regexes: [
+      /evaluateGateCompletion/,
+      /evaluateRitualAttempt/,
+      /\.quality\s*>=/,
+      /\.attempts\s*<=/,
+      /threshold\s*[-*<>=/]/,
+    ],
+  },
+  {
+    category: 'Streak math',
+    description: 'Streak calculations, increments, or day gaps must not appear in dashboard or selector files',
+    regexes: [
+      /applyStreak/,
+      /streak\s*[-+]\s*1/,
+      /streak\.current\s*[-+]=/,
+      /daysBetween/,
+    ],
+  },
+  {
+    category: 'Unlock math',
+    description: 'Unlock rule calculations or mutations must not appear in dashboard or selector files',
+    regexes: [
+      /canUnlockGate/,
+      /unlockGate/,
+      /\.unlocked\s*=\s*(?:true|false)/,
+    ],
+  },
+]
+
+function scanFile(filePath) {
+  const content = fs.readFileSync(filePath, 'utf8')
+  const violations = []
+
+  for (const { category, description, regexes } of FORBIDDEN_PATTERNS) {
+    for (const regex of regexes) {
+      if (regex.test(content)) {
+        violations.push({
+          file: path.basename(filePath),
+          category,
+          description,
+          pattern: regex.toString(),
+        })
+      }
+    }
+  }
+
+  return violations
+}
+
+describe('Dashboard and Selector integrity guard', () => {
+  const targetFiles = [
+    path.resolve(process.cwd(), 'src/pages/Dashboard.jsx'),
+    path.resolve(process.cwd(), 'src/selectors/today.js'),
+  ]
+
+  it('ensures target files exist and are scanned', () => {
+    for (const filePath of targetFiles) {
+      expect(fs.existsSync(filePath), `Expected ${filePath} to exist`).toBe(true)
+    }
+  })
+
+  it('fails if XP, mastery, streak or unlock math appears in Dashboard or selector files', () => {
+    const allViolations = targetFiles.flatMap((filePath) => scanFile(filePath))
+    expect(allViolations, `Violations found: ${JSON.stringify(allViolations, null, 2)}`).toEqual([])
+  })
+
+  it('verifies that the integrity guard catches synthetic math violations', () => {
+    const dummyBadXp = 'const newXp = player.xp * 1.12'
+    const dummyBadMastery = 'const ok = evaluateGateCompletion(state, gateId)'
+    const dummyBadStreak = 'const nextStreak = applyStreak(state.progress.streak, today)'
+    const dummyBadUnlock = 'const canOpen = canUnlockGate(state, gateId)'
+
+    expect(FORBIDDEN_PATTERNS.some((p) => p.regexes.some((r) => r.test(dummyBadXp)))).toBe(true)
+    expect(FORBIDDEN_PATTERNS.some((p) => p.regexes.some((r) => r.test(dummyBadMastery)))).toBe(true)
+    expect(FORBIDDEN_PATTERNS.some((p) => p.regexes.some((r) => r.test(dummyBadStreak)))).toBe(true)
+    expect(FORBIDDEN_PATTERNS.some((p) => p.regexes.some((r) => r.test(dummyBadUnlock)))).toBe(true)
+  })
+})
