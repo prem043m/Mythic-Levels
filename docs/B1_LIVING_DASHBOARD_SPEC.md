@@ -238,7 +238,7 @@ Small, separately mergeable changes. Names and paths are proposed.
 
 1. **View-model and selector** with fixtures and unit tests (`selectToday`).
 2. **Static Today card** for `ready` with real data and the progress strip.
-3. **Remaining states**: `done-today`, `gate-complete`, `loading`, `error`, `locked` (after deciding B1-D1).
+3. **Remaining states and cleanup**: render the card for `done-today`, `gate-complete`, `loading`, `error` and `locked`. Add a slim world header (Arcana emblem and name, Gate name and index) that takes over what `CurrentJourneyPanel` showed, then remove that panel so only one primary action remains. Keep `DailyQuestPreview` (the multi-slot daily plan and the /quests route) as a secondary section. `error` retries through a callback, not a route. `locked` links to a review page only if that route exists.
 4. **Arcana atmosphere** via CSS custom properties, with contrast checks.
 5. **Completion transition** and the live-region announcement, plus the ceremony hook.
 6. **Accessibility and copy review** pass, then the visual regression screenshots.

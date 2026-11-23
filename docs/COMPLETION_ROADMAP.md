@@ -51,6 +51,7 @@ Track B starts **before** Track A finishes. It is read-only and never calculates
 | P0-3 | Run `npm ci && npm run verify` for the first time | **Done 2026-11-23:** exit 0 (oxlint 0 errors, 11 warnings; 334 Vitest + 78 server tests = 412; build OK). Remaining: record 412 in PROJECT_HANDOFF.md (it says about 326), and note that the server tests need local loopback sockets, which a Windows sandbox can block |
 | P0-4 | Review and commit or discard the dirty working tree on `update/v5` | `git status` clean. Commits are small and described. Suggested groups: (A) docs, (B) server commitments and semantic provider, (C) client commitments and routing |
 | P0-5 | Amend RULES.md and PRODUCT_SPEC to match the live mastery formula, threshold and difficulty text, through the §75 protocol | Docs say 20/15/15/20/30 plus completion gates (if D-4 approves). No document disagrees with the code |
+| P0-6 | Fix the email error classifier in `server/emailService.js`. It matches `/reject\|5\d\d\|4\d\d/` against the error message, so a connection error whose text contains a port or number like 57090 is classified `rejected` instead of `connection` | Classification uses structured fields (SMTP response code, error code), not digits in message text. A test proves connection errors with ports containing 4xx or 5xx digits stay `connection`. Found 2026-11-23 as a flaky test |
 
 **Exit:** M0.
 
@@ -104,6 +105,8 @@ Runs in parallel with Track A. Uses the existing recommender, config and Ceremon
 | B4 | **Level-up and Gate ceremonies.** Short, skippable | Fires on level-up and Gate seal. Under about 5 seconds and skippable. Respects reduced-motion settings. No unlock is implied that RULES does not grant |
 | B5 | **Daily variety (authored pool, seeded).** Same quest all day, different next day | Same player and date give the same quest. A new day gives a different variant. Pool file is validated on load. Moves to the server selector in P2-4 |
 
+**Status (2026-11-23):** B1 slices 1 and 2 are committed (`d3131a0`, `40f35ab`). `npm run verify` passes with 442 tests (364 client, 78 server).
+
 **Milestone M1** is reached when B1–B5 are done.
 
 **Spaces:** the six "spaces" from the earlier vision map onto existing pages (Dashboard, Plan, Gate, Coach, Profile, Journal). No new pages in this phase.
@@ -114,7 +117,7 @@ Runs in parallel with Track A. Uses the existing recommender, config and Ceremon
 
 | ID | Task | Algorithms | Acceptance criteria |
 |---|---|---|---|
-| P2-1 | Server daily plan: stored plan per player and date, idempotent reads | ALG-06, 08 | Plan is stable across devices and reloads. Pool edits do not change today's plan. Reroll cap enforced |
+| P2-1 | Server daily plan: stored plan per player and date, idempotent reads | ALG-06, 08 | The existing `generateDailyPlan` (morning, afternoon, evening slots) and the /quests page are inventoried first, then ported or deliberately replaced, not duplicated. Plan is stable across devices and reloads. Pool edits do not change today's plan. Reroll cap enforced |
 | P2-2 | Streak freeze and gentle recovery | ALG-06 | Parameters approved (D-5). DST fixtures pass. Copy is neutral. A missed day never removes earned XP |
 | P2-3 | Revision scheduler | ALG-07 | At most one revision quest per day. A long absence yields one revision, not a backlog |
 | P2-4 | Port the existing adaptive layer (`adapt.offset`, `needsRecovery`, `difficultySuggestion`) to the server | ALG-09 | Inventory first. Parity fixtures match current recommender output. Never applied automatically. Austere trade-off decided first (D-10) |
