@@ -148,6 +148,7 @@ All copy follows the UI_DESIGN voice and RULES: calm, specific, no shame, no pre
 - Never use "you lost", "you missed", "don't break your streak", countdowns or guilt phrases.
 - Estimated time appears only when the data has it.
 - Buttons are verbs: "Begin quest", "Start small", "Revisit".
+- The card's eyebrow is "Your next step". The existing "Today’s practice" panel (the player's own schedule) keeps its name, so the two never both say "Today".
 
 The exact strings are reviewed against UI_DESIGN.md before merge. The examples above show tone, not final text.
 

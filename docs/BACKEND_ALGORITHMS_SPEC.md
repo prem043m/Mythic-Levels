@@ -251,6 +251,8 @@ Proposed module layout, one file per algorithm, all pure: `server/progression/{c
 
 **Purpose:** One specific, fresh quest per day that is stable within the day.
 
+**Relation to the existing plan (inventory 2026-11-24):** `generateDailyPlan` and the /quests page are the player's own schedule and commitments: a morning, afternoon and evening template, editable, saved client-side under `dailyPlans[dateKey]`, and linked to commitments. ALG-08 is a different thing: the **system's pick** of what to do next. It does not replace the plan. It feeds the plan's morning slot (see D-12), because today `generateDailyPlan` ignores the daily cap and the adaptive layer, so after two stages it still lists a third in the morning slot while the recommender says rest.
+
 **Algorithm**
 1. **Candidates and ranking:** use the existing `recommendNextPractice` logic (V-5). Candidates come from its rules (next-gate, ritual, tomorrow, stage, gentle or re-entry, revise), then are ranked by its weighted score (`EVAL.ranking`). This is a weighted ranking, not a fixed priority list, and it is **preserved** here. It moves server-side with parity fixtures.
 2. **Variant:** for the chosen kind and stage, take the authored pool and remove variants shown in the last K days (K proposed 5). Seed a PRNG with `SHA-256(userId | dateKey | kind | rerollCount)`, using the first 32 bits. Pick `pool[prng() mod |pool|]`.
@@ -378,3 +380,4 @@ PRNG: mulberry32 (a small 32-bit generator, easy to port and test).
 | D-9 | Daily pool format, repeat window, reroll cap | ALG-08 |
 | D-10 | Austere trade-off before any "try harder" suggestion | ALG-09 |
 | D-11 | Migration privacy path and conflict-resolution authority | ALG-11 |
+| D-12 | Align the plan's morning slot with the recommender (cap, re-entry and scaffold aware) | ALG-08 |
