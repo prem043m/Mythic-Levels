@@ -126,4 +126,28 @@ describe('Dashboard and Selector integrity guard', () => {
       }
     }
   })
+
+  it('fails if hard-coded Arcana colors or utilities appear in dashboard components', () => {
+    const FORBIDDEN_ARCANA_COLORS = [
+      /#(?:ff6b35|d06b4d|d16d4b|c8a96b|c6a15b|4cc9f0|72baca|5daab9)\b/i,
+      /\b(?:text|bg|border|ring|from|to)-(?:ember|ancient|cosmic)\b/,
+    ]
+
+    const dashboardComponents = [
+      path.resolve(process.cwd(), 'src/pages/Dashboard.jsx'),
+      path.resolve(process.cwd(), 'src/components/TodayCard.jsx'),
+      path.resolve(process.cwd(), 'src/components/ProgressStrip.jsx'),
+      path.resolve(process.cwd(), 'src/components/WorldHeader.jsx'),
+    ]
+
+    for (const filePath of dashboardComponents) {
+      const content = fs.readFileSync(filePath, 'utf8')
+      for (const pattern of FORBIDDEN_ARCANA_COLORS) {
+        expect(
+          pattern.test(content),
+          `Found hard-coded Arcana color pattern ${pattern} in ${path.basename(filePath)}`,
+        ).toBe(false)
+      }
+    }
+  })
 })

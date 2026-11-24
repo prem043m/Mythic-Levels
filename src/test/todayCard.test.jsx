@@ -32,6 +32,8 @@ describe('TodayCard component', () => {
 
     renderWithRouter(<TodayCard viewModel={vm} />)
 
+    expect(screen.getByText('Your next step')).toBeInTheDocument()
+    expect(screen.queryByText(/Today’s Quest|Today's Quest/i)).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(vm.title)
     expect(screen.getByText('Stage')).toBeInTheDocument()
     expect(screen.getByText(/Stage Day 1/)).toBeInTheDocument()
@@ -278,6 +280,8 @@ describe('Dashboard integration and single primary action', () => {
     expect(screen.getByRole('heading', { level: 1, name: /The Gremlin of Flickering Thoughts/i })).toBeInTheDocument()
 
     // TodayCard
+    expect(screen.getByText('Your next step')).toBeInTheDocument()
+    expect(screen.queryByText(/Today’s Quest|Today's Quest/i)).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 2, name: /Day 1:/i })).toBeInTheDocument()
 
     // Exactly ONE primary action button exists on screen (outline buttons are secondary)
@@ -289,7 +293,8 @@ describe('Dashboard integration and single primary action', () => {
     expect(screen.queryByText(/Your current journey/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Next valid activity/i)).not.toBeInTheDocument()
 
-    // DailyQuestPreview remains below as secondary
+    // DailyQuestPreview remains below as secondary, with its copy untouched
+    expect(screen.getByText('Today’s practice')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /The daily observance/i })).toBeInTheDocument()
   })
 

@@ -366,6 +366,105 @@ body::before {
   max-width: 1280px;
   margin: 0 auto;
 }
+
+/* ---------- Arcana Atmosphere ---------- */
+.arcana-atmosphere {
+  position: relative;
+  --atmosphere-accent: var(--color-ancient);
+  --atmosphere-surface: var(--color-obsidian);
+  --atmosphere-glow: color-mix(in srgb, var(--color-ancient) 14%, transparent);
+  --atmosphere-tint: color-mix(in srgb, var(--color-ancient) 8%, transparent);
+}
+
+.arcana-atmosphere.arcana-beast,
+.arcana-atmosphere[data-arcana="beast"] {
+  --atmosphere-accent: var(--color-ember);
+  --atmosphere-surface: color-mix(in srgb, var(--color-ember) 5%, var(--color-obsidian));
+  --atmosphere-glow: color-mix(in srgb, var(--color-ember) 14%, transparent);
+  --atmosphere-tint: color-mix(in srgb, var(--color-ember) 8%, transparent);
+}
+
+.arcana-atmosphere.arcana-human,
+.arcana-atmosphere[data-arcana="human"] {
+  --atmosphere-accent: var(--color-ancient);
+  --atmosphere-surface: color-mix(in srgb, var(--color-ancient) 5%, var(--color-obsidian));
+  --atmosphere-glow: color-mix(in srgb, var(--color-ancient) 14%, transparent);
+  --atmosphere-tint: color-mix(in srgb, var(--color-ancient) 8%, transparent);
+}
+
+.arcana-atmosphere.arcana-sage,
+.arcana-atmosphere[data-arcana="sage"] {
+  --atmosphere-accent: var(--color-cosmic);
+  --atmosphere-surface: color-mix(in srgb, var(--color-cosmic) 5%, var(--color-obsidian));
+  --atmosphere-glow: color-mix(in srgb, var(--color-cosmic) 14%, transparent);
+  --atmosphere-tint: color-mix(in srgb, var(--color-cosmic) 8%, transparent);
+}
+
+.arcana-ambient-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 480px;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% -10%, var(--atmosphere-glow), transparent 70%);
+  opacity: 0.6;
+  z-index: 0;
+  transform: translateZ(0);
+  animation: arcana-ambient-glow 12s ease-in-out infinite alternate;
+}
+
+@keyframes arcana-ambient-glow {
+  from {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0.65;
+    transform: translateY(6px);
+  }
+}
+
+.today-chip {
+  border: 1px solid color-mix(in srgb, var(--atmosphere-accent, var(--color-ancient)) 40%, transparent);
+  background-color: color-mix(in srgb, var(--atmosphere-accent, var(--color-ancient)) 10%, transparent);
+}
+
+.progress-xp-fill {
+  background: linear-gradient(to right, var(--color-mystic), var(--color-cosmic));
+}
+
+.progress-mastery-fill {
+  background: linear-gradient(to right, var(--atmosphere-accent, var(--color-ancient)), var(--world-gold, #c6a15b));
+}
+
+.today-card-error {
+  border-color: rgba(255, 107, 53, 0.3);
+  background-color: rgba(255, 107, 53, 0.05);
+}
+
+.today-chip-error {
+  border-color: rgba(255, 107, 53, 0.4);
+  background-color: rgba(255, 107, 53, 0.1);
+  color: #ff6b35;
+}
+
+.today-card-locked {
+  border-color: color-mix(in srgb, var(--color-ancient-dim) 40%, transparent);
+  background-color: rgba(13, 11, 20, 0.6);
+}
+
+.today-chip-locked {
+  border-color: color-mix(in srgb, var(--color-ancient-dim) 50%, transparent);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arcana-ambient-backdrop {
+    animation: none !important;
+    transform: none !important;
+  }
+}
 .chamber-introduction {
   position: relative;
   min-height: 225px;

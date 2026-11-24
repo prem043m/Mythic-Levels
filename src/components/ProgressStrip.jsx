@@ -7,7 +7,7 @@
  * @param {string} [props.arcanaId]
  * @param {string} [props.className]
  */
-export function ProgressStrip({ progress, arcanaId, className = '' }) {
+export function ProgressStrip({ progress, className = '' }) {
   if (!progress) return null
 
   const {
@@ -18,7 +18,6 @@ export function ProgressStrip({ progress, arcanaId, className = '' }) {
     streak,
   } = progress
 
-  const arcanaClass = arcanaId ? `arcana-${arcanaId}` : ''
   const xpPercent = xpForLevel > 0
     ? Math.min(100, Math.round((xpIntoLevel / xpForLevel) * 100))
     : 0
@@ -29,7 +28,7 @@ export function ProgressStrip({ progress, arcanaId, className = '' }) {
 
   return (
     <section
-      className={`progress-strip chamber-section ${arcanaClass} ${className}`}
+      className={`progress-strip chamber-section ${className}`}
       aria-label="Progress summary"
     >
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
@@ -48,7 +47,7 @@ export function ProgressStrip({ progress, arcanaId, className = '' }) {
             className="h-2 rounded-full bg-white/10 overflow-hidden"
           >
             <div
-              className="h-full rounded-full bg-gradient-to-r from-mystic to-cosmic transition-all duration-300"
+              className="h-full rounded-full progress-xp-fill transition-all duration-300"
               style={{ width: `${xpPercent}%` }}
             />
           </div>
@@ -69,7 +68,7 @@ export function ProgressStrip({ progress, arcanaId, className = '' }) {
             className="h-2 rounded-full bg-white/10 overflow-hidden"
           >
             <div
-              className="h-full rounded-full bg-gradient-to-r from-ancient to-world-gold transition-all duration-300"
+              className="h-full rounded-full progress-mastery-fill transition-all duration-300"
               style={{ width: `${masteryPercent ?? 0}%` }}
             />
           </div>

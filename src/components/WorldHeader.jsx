@@ -17,11 +17,10 @@ export function WorldHeader({ gate, className = '' }) {
 
   const arcana = getArcana(gate.arcana)
   const loreText = gate.description || gate.lore || ''
-  const arcanaClass = gate.arcana ? `arcana-${gate.arcana}` : ''
 
   return (
     <header
-      className={`world-header chamber-section ${arcanaClass} ${className}`}
+      className={`world-header chamber-section ${className}`}
       aria-label="Current journey header"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -44,7 +43,7 @@ export function WorldHeader({ gate, className = '' }) {
               onClick={() => setIsLoreOpen((prev) => !prev)}
               aria-expanded={isLoreOpen}
               aria-controls="gate-lore-content"
-              className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink min-h-[44px] py-2 px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-ancient rounded"
+              className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink min-h-[44px] py-2 px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] rounded"
             >
               <span>About this Gate</span>
               <span aria-hidden="true">{isLoreOpen ? '▴' : '▾'}</span>

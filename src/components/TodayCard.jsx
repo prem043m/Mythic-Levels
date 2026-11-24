@@ -25,10 +25,8 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
     estimatedMinutes,
     scaffold,
     primaryAction,
-    gate,
   } = viewModel
 
-  const arcanaClass = gate?.arcanaId ? `arcana-${gate.arcanaId}` : ''
   const hasReviewRoute = Boolean(ROUTES?.review || Object.values(ROUTES || {}).includes('/review'))
 
   // 1. LOADING SKELETON
@@ -62,11 +60,11 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
   if (state === 'error') {
     return (
       <section
-        className={`today-card chamber-section border-ember/30 bg-ember/5 ${className}`}
+        className={`today-card today-card-error chamber-section ${className}`}
         aria-labelledby="today-card-error-title"
       >
         <div className="chamber-section-heading mb-2">
-          <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full border border-ember/40 bg-ember/10 text-ember">
+          <span className="today-chip today-chip-error inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full">
             Error
           </span>
         </div>
@@ -80,7 +78,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
           <button
             type="button"
             onClick={onRetry}
-            className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ancient focus-visible:ring-offset-2"
+            className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] focus-visible:ring-offset-2"
           >
             <span>Try again</span>
             <span aria-hidden="true" className="ml-1.5">↻</span>
@@ -94,11 +92,11 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
   if (state === 'locked') {
     return (
       <section
-        className={`today-card chamber-section border-ancient-dim/40 bg-obsidian/60 ${className}`}
+        className={`today-card today-card-locked chamber-section ${className}`}
         aria-labelledby="today-card-locked-title"
       >
         <div className="chamber-section-heading mb-2">
-          <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full border border-ancient-dim/50 bg-white/5 text-muted">
+          <span className="today-chip today-chip-locked inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full text-muted">
             Locked
           </span>
         </div>
@@ -112,7 +110,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
           <div className="today-action-row">
             <Link
               to="/review"
-              className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ancient focus-visible:ring-offset-2"
+              className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] focus-visible:ring-offset-2"
             >
               <span>Review</span>
               <span aria-hidden="true" className="ml-1.5">→</span>
@@ -131,13 +129,13 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
   if (state === 'done-today') {
     return (
       <section
-        className={`today-card chamber-section ${arcanaClass} ${className}`}
+        className={`today-card chamber-section ${className}`}
         aria-labelledby="today-card-done-title"
       >
         <div className="chamber-section-heading mb-2">
           <div className="flex items-center gap-2">
-            <p className="world-eyebrow mb-0">Today’s Quest</p>
-            <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full border border-ancient/40 bg-ancient/10 text-ink">
+            <p className="world-eyebrow mb-0">Your next step</p>
+            <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full text-ink">
               Done for today
             </span>
           </div>
@@ -151,7 +149,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
         <div className="today-action-row">
           <Link
             to={primaryAction?.route || ROUTES.journal}
-            className="mythic-button-outline inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-ancient focus-visible:ring-offset-2"
+            className="mythic-button-outline inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] focus-visible:ring-offset-2"
           >
             <span>{primaryAction?.label || 'Open Journal'}</span>
             <span aria-hidden="true" className="ml-1.5">→</span>
@@ -165,13 +163,13 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
   if (state === 'gate-complete') {
     return (
       <section
-        className={`today-card chamber-section ${arcanaClass} ${className}`}
+        className={`today-card chamber-section ${className}`}
         aria-labelledby="today-card-complete-title"
       >
         <div className="chamber-section-heading mb-2">
           <div className="flex items-center gap-2">
-            <p className="world-eyebrow mb-0">Today’s Quest</p>
-            <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full border border-world-gold/40 bg-world-gold/10 text-world-gold">
+            <p className="world-eyebrow mb-0">Your next step</p>
+            <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full text-ink">
               Gate complete
             </span>
           </div>
@@ -185,7 +183,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
         <div className="today-action-row">
           <Link
             to={primaryAction?.route || ROUTES.journey}
-            className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ancient focus-visible:ring-offset-2"
+            className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] focus-visible:ring-offset-2"
           >
             <span>{primaryAction?.label || 'Begin next Gate'}</span>
             <span aria-hidden="true" className="ml-1.5">→</span>
@@ -209,13 +207,13 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
 
   return (
     <section
-      className={`today-card chamber-section ${arcanaClass} ${className}`}
+      className={`today-card chamber-section ${className}`}
       aria-labelledby="today-card-title"
     >
       <div className="chamber-section-heading">
         <div className="flex items-center gap-2 flex-wrap">
-          <p className="world-eyebrow mb-0">Today’s Quest</p>
-          <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full border border-ancient/40 bg-ancient/10 text-ink">
+          <p className="world-eyebrow mb-0">Your next step</p>
+          <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full text-ink">
             {chipText}
           </span>
           {typeof stageDay === 'number' && (
@@ -248,7 +246,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
         <div className="today-primary-action mb-4">
           <Link
             to={primaryAction.route}
-            className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ancient focus-visible:ring-offset-2"
+            className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] focus-visible:ring-offset-2"
           >
             <span>{primaryAction.label}</span>
             <span aria-hidden="true" className="ml-1.5">→</span>
@@ -263,7 +261,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
             onClick={() => setIsWhyOpen((prev) => !prev)}
             aria-expanded={isWhyOpen}
             aria-controls="today-why-content"
-            className="today-why-button inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink min-h-[44px] py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ancient rounded"
+            className="today-why-button inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink min-h-[44px] py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] rounded"
           >
             <span>Why this?</span>
             <span aria-hidden="true">{isWhyOpen ? '▴' : '▾'}</span>

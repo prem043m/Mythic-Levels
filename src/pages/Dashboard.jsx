@@ -23,9 +23,15 @@ export default function Dashboard() {
   const mastery = gate ? getGateMastery(game, gate.id).mastery : 0
   const level = levelFromXp(player.xp)
   const today = selectToday(storeState, todayKey())
+  const arcanaId = today?.gate?.arcanaId || gate?.arcana || player.currentArcana || 'beast'
 
   return (
-    <div className="world-chamber-page">
+    <div
+      className={`world-chamber-page arcana-atmosphere arcana-${arcanaId}`}
+      data-arcana={arcanaId}
+      data-testid="arcana-atmosphere"
+    >
+      <div className="arcana-ambient-backdrop" aria-hidden="true" />
       <section className="chamber-introduction">
         <div className="introduction-mark" aria-hidden="true">✦</div>
         <p className="world-eyebrow">The chamber is open · Level {level.level}</p>
@@ -40,7 +46,7 @@ export default function Dashboard() {
       <div className="chamber-today-wrap mb-6 flex flex-col gap-4">
         <TodayCard viewModel={today} onRetry={() => load()} />
         {today.progress && (
-          <ProgressStrip progress={today.progress} arcanaId={today.gate?.arcanaId || gate?.arcana} />
+          <ProgressStrip progress={today.progress} />
         )}
       </div>
 
