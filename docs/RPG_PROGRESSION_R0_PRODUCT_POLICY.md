@@ -42,6 +42,8 @@ The recommended dispositions are proposals, not approvals. Resolve each row by s
 | Character Level | Derive from the approved XP formula/version; do not trust a separately supplied legacy Level. | Pending | Not decided | TBD | Formula version TBD |
 | Achievements, titles, and legacy continuity | Preserve/display only under explicit legacy labels; do not replay award checks. Decide how selection and visibility work. | Pending | Not decided | TBD | TBD |
 | Duration achievements | Decide whether duration remains self-attested or requires server-timed ritual records. | Pending | Not decided | TBD | TBD |
+| Treatment of dailyPlans after cutover (D-13) | Treat `progress.dailyPlans` as non-progression, user-authored data; imported as is without ledger entries, XP, or mastery effect. Decide persistence mechanism after `/api/save` cutover. | Pending | Not decided | TBD | Scope: ALG-11 / cutover |
+| Off-topic submissions (D-14) | Decide whether to accept off-topic submissions as an inherent limit of client/structural evaluation, add an advisory AI note, or introduce a deterministic relevance criterion. | Pending | Not decided | TBD | Scope: ALG-01 evaluation |
 
 Server authority, the modular-monolith constraint, and the prohibition on AI-authorized progression are already confirmed. This table tracks the remaining product choices; it does not reopen those decisions.
 

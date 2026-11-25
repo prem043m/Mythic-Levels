@@ -75,6 +75,8 @@ Proposed module layout, one file per algorithm, all pure: `server/progression/{c
 5. **Duplicate check:** run ALG-02 against `priorFingerprints`. A near-duplicate adds the criterion `distinct-from-prior` as failed.
 6. **Verdict:** `accepted` if every required criterion passes. `needs-revision` if only revisable criteria fail. `rejected` for schema violations.
 
+**Relevance (proposed new criterion, from live testing, see §8):** a deliberately off-topic Stage 6 submission was accepted and rewarded. The current checks are structural (fields present, minimum length), so unrelated text passes. Proposal: a deterministic lexical relevance score. Take the content words of the submission (lowercased, stopwords removed, light stemming) and compare them with three term sets: the stage prompt, the stage task text and the Gate lexicon, using cosine similarity over term frequencies (or BM25). A clear mismatch (no meaningful overlap with any set) gives `needs-revision` with reason `off-topic-suspected` and a neutral message. Mid values only lower a `relevance` dimension. Limits: lexical overlap misses legitimate paraphrase, so it may only block clear mismatches, and thresholds need a calibration corpus of real accepted entries. This is a rule change (RULES §75–76), so it needs decision D-13. AI relevance checks stay advisory (RULES §97) and cannot gate rewards.
+
 **Complexity:** O(n) in total text length.
 
 **Invariants and tests**
@@ -86,6 +88,8 @@ Proposed module layout, one file per algorithm, all pure: `server/progression/{c
 - A test fails if the R0 phase table and the evaluator's phase config diverge (this addresses the audit gap).
 
 **Naming and limits (V-4):** the code's evidence field `difficulty` is exposed as `challengeContext` in the public contract, so the API adapter maps one to the other. Maximum string lengths do not exist in the code today, so the R0 limits are a new restriction. The client must show those limits (maxlength and a counter) before the server enforces them, so a player's long text is never rejected by surprise. Legacy evidence imported by migration is not re-evaluated against the new limits.
+
+**Known gap (your own audit, 2026-11-25):** an off-topic Stage 6 submission was accepted. The deterministic evaluator checks shape, length and structure, so it cannot tell whether the text answers the prompt. Options for decision D-14: (a) accept it as an inherent limit, since there are no leaderboards and the only person misled is the player; (b) an advisory AI note ("this looks unrelated, want to revise?") that never blocks and never changes rewards (RULES §97); (c) a deterministic **relevance criterion**: overlap between the submission's terms and the stage prompt plus the Gate's vocabulary (BM25-style scoring with a calibrated threshold), failing as `needs-revision` with a neutral message. Option (c) is a rule change, so it needs the §75 protocol and fixtures built from real accepted and off-topic examples.
 
 **Decision needed:** R0 phase schema rows, and the string limits.
 
@@ -135,7 +139,13 @@ Proposed module layout, one file per algorithm, all pure: `server/progression/{c
 5. Attribute gains use the existing scaling and cap. Unlocks follow the linear Gate rule only.
 6. Emit entries in a fixed order so the ledger is reproducible.
 
+**Quality is not a factor in XP (as built, V-3):** XP is `base × difficulty`, rounded per award. Quality decides acceptance and feeds mastery. This is why a lower-quality Stage 6 paid more than Stage 5 in live testing: later stages have a higher base. Preserve it (decision D-14) and say it plainly in the reward explanation (B2).
+
 **Complexity:** O(1) per submission.
+
+**Server-owned preconditions (your own audit, 2026-11-25):** today the daily cap (`maxStagesPerDay` = 2) and the linear Gate unlock are visible in the recommender and the UI. The server command must enforce both itself, rejecting a third stage on the same `dateKey` with `409 daily-cap-reached` and a locked Gate or out-of-order stage with `409 stage-locked`, whatever the client sends. Tests: a client that posts a third stage, or a locked Gate's stage directly, is refused.
+
+**Reward basis (V-3):** XP comes from the stage's base reward and the difficulty factor. Evaluation quality decides acceptance and mastery, not XP. So a later stage can pay more than an earlier one even with a lower quality score. That is current behavior, and this spec preserves it. If you want rewards to depend on quality, that is a new rule and a separate decision.
 
 **Invariants and tests (property-based)**
 - Every `amount ≥ 0`.
@@ -306,7 +316,7 @@ PRNG: mulberry32 (a small 32-bit generator, easy to port and test).
 1. `BEGIN IMMEDIATE`.
 2. Check the idempotency record.
 3. Load state and compare `expectedRevision` → `409 revision-conflict` on mismatch.
-4. Run ALG-01 → 03 → 05 → 06 (pure).
+4. Check preconditions (pure): the Gate is unlocked and current, the stage is the next uncompleted one, and the daily cap (`maxStagesPerDay`, 2) is not reached on the server `dateKey`. A failure returns a `409` with a reason code and changes nothing. Then run ALG-01 → 03 → 05 → 06 (pure).
 5. Insert attempt, evaluation and ledger events. Update `progression_state`. Increment `revision` **only if canonical state changed**.
 6. Store the response against the idempotency key and `COMMIT`.
 
@@ -320,6 +330,7 @@ PRNG: mulberry32 (a small 32-bit generator, easy to port and test).
 - Failure injected after step 4 leaves no partial state (rollback test).
 - Append-only triggers reject `UPDATE` and `DELETE` on ledger tables.
 - `verifyLedger` fails when any event is altered in a test database.
+- A third stage on the same server day is rejected even when the client calls the command directly. A locked Gate and an out-of-order stage are rejected too.
 
 **Decision needed:** account-deletion behavior versus append-only triggers (known conflict). Whether to include the hash chain in V1.
 
@@ -381,3 +392,20 @@ PRNG: mulberry32 (a small 32-bit generator, easy to port and test).
 | D-10 | Austere trade-off before any "try harder" suggestion | ALG-09 |
 | D-11 | Migration privacy path and conflict-resolution authority | ALG-11 |
 | D-12 | Align the plan's morning slot with the recommender (cap, re-entry and scaffold aware) | ALG-08 |
+| D-13 | Treatment of `progress.dailyPlans` in the migration and after the `/api/save` cutover (proposed: non-progression user data, imported as is, no ledger) | ALG-11 |
+| D-14 | Off-topic submissions: accept as a limit, advisory AI note, or deterministic relevance criterion | ALG-01 |
+| D-13 | Add the deterministic relevance criterion to the evaluator (off-topic text needs revision) | ALG-01 |
+| D-14 | Confirm that XP depends on stage and difficulty, not quality (quality affects acceptance and mastery) | ALG-03 |
+
+## 8. Evidence from live testing (2026-11-24)
+
+From a hands-on test run of the app (Stage 6 completed and sealed, then the Journey and Dashboard pages reviewed). The notes about what the pages showed come from a summary of the screens, not from reading the code.
+
+| Observation | What it means | Where it lands |
+|---|---|---|
+| An off-topic Stage 6 submission was accepted and rewarded | The evaluator is structural and cannot see relevance | ALG-01 relevance criterion (D-13) |
+| Stage 6 paid more XP than Stage 5 despite a lower quality score | Expected as built: XP is base × difficulty, with no quality factor | Keep (D-14) and explain it in B2 |
+| Level 3 showed 117 / 251 XP and 134 to the next level | Matches the rounded table (cost from level 3 to 4 is 251) | Confirms ALG-04 |
+| The Dashboard showed "Done for today" while "Today's practice" showed 0 / 3 prepared practices | The plan ignores the daily cap | Confirms D-12 |
+| Locked Gates are shown as locked, but direct route access was not tested | Unknown whether the engine or only the UI blocks it | Code check requested. The server must enforce it (ALG-10 preconditions) |
+| All progress is client-side (localStorage plus sync) | A player can edit saved values | Closed by A-R3, A-R7 and A-R8 |

@@ -97,7 +97,7 @@ type TodayViewModel = {
     gateMastery: number | null;   // 0..1, null if no active Gate
     streak: number;
   };
-  completed?: { result: unknown }; // the engine result `r`, passed unchanged to Ceremony
+  completed?: { result: unknown }; // engine result `r` of the completion just made, used only for the "what changed" summary
 };
 ```
 
@@ -170,7 +170,7 @@ When the player finishes today's quest and returns to the dashboard:
 2. The progress strip animates from the old to the new value (skipped under reduced motion).
 3. The atmosphere shifts one step (slightly brighter accent), then settles.
 4. The completion summary lists what changed using values the engine already produced.
-5. B1 passes the engine result `r` unchanged to the existing `Ceremony` component (`{ r, onClose }`) and stops there. Changing the ceremony is B4. B1 does not detect level changes itself.
+5. **Ceremony stays where the action happens.** Verified: `Gate.jsx` renders `Ceremony` from the store's `lastResult`, and closing it clears `lastResult`. The dashboard therefore does not render a second Ceremony. Because `lastResult` is usually cleared before the player reaches the dashboard, the store keeps a separate, UI-only, non-persisted `lastCompletion` summary built from fields the engine result already contains (no recomputation), set wherever `lastResult` is set (stage, ritual, revision, seal). The dashboard shows it once and then consumes it. Changing the ceremony itself is B4.
 6. A polite `aria-live` message announces "Quest complete" with the summary, so screen-reader users get the same feedback.
 
 The transition must not block interaction. The player can navigate away at any moment.
@@ -241,7 +241,7 @@ Small, separately mergeable changes. Names and paths are proposed.
 2. **Static Today card** for `ready` with real data and the progress strip.
 3. **Remaining states and cleanup**: render the card for `done-today`, `gate-complete`, `loading`, `error` and `locked`. Add a slim world header (Arcana emblem and name, Gate name and index) that takes over what `CurrentJourneyPanel` showed, then remove that panel so only one primary action remains. Keep `DailyQuestPreview` (the multi-slot daily plan and the /quests route) as a secondary section. `error` retries through a callback, not a route. `locked` links to a review page only if that route exists.
 4. **Arcana atmosphere** via CSS custom properties, with contrast checks.
-5. **Completion transition** and the live-region announcement, plus the ceremony hook.
+5. **Completion transition.** Verified flow: the player finishes a stage in `Gate.jsx`, the store sets `lastResult`, and `Gate` renders `Ceremony`, which clears `lastResult` when closed. If the player closed the ceremony, the dashboard never sees `lastResult`, so it cannot depend on it. Design: (a) the store records a small UI-only `lastCompletion` summary built from fields the engine result already contains (no recomputation), consumed once by the dashboard and not persisted; (b) the dashboard remembers the progress values it last displayed and animates the meters from those to the current ones; (c) a polite live region announces the summary; (d) the atmosphere does one brief shift (skipped under reduced motion). `lastResult` and `Ceremony` stay as they are until B4.
 6. **Accessibility and copy review** pass, then the visual regression screenshots.
 
 ## 15. Definition of done
