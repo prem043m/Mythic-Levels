@@ -187,6 +187,23 @@ export default function Settings() {
             <input type="file" accept="application/json,.json" className="sr-only" onChange={onImport} /></label>
           <Btn variant="ghost" onClick={() => confirm('This permanently erases all progress on this device. Continue?') && reset()}>Erase all progress</Btn>
         </div></Panel>
+      <Panel><H>Diagnostics</H>
+        <label className="flex items-center gap-2 min-h-[44px]">
+          <input
+            type="checkbox"
+            checked={Boolean(s.showDiagnostics)}
+            onChange={(e) => updateSettings({ showDiagnostics: e.target.checked })}
+          />
+          <span>Show diagnostics</span>
+        </label>
+        {s.showDiagnostics && (
+          <div className="mt-2">
+            <Link to="/diagnostics" className="inline-flex min-h-[44px] items-center text-sm underline text-cosmic">
+              Open diagnostics page →
+            </Link>
+          </div>
+        )}
+      </Panel>
     </div>
   )
 }

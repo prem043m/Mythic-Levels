@@ -27,3 +27,4 @@ server/data/
 .env
 .env.*
 !.env.example
+proof-report.md

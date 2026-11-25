@@ -1,0 +1,123 @@
+/**
+ * Pure metadata for the Feature Proof Registry.
+ * Kept free of path aliases so both browser (Vite) and Node scripts (scripts/proof.mjs) can import it.
+ */
+export const PROOF_REGISTRY_DATA = Object.freeze([
+  {
+    id: 'P-B1-01',
+    title: 'TodayViewModel and pure selectToday selector',
+    area: 'dashboard',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#5',
+    status: 'active',
+  },
+  {
+    id: 'P-B1-02',
+    title: 'TodayCard and ProgressStrip ready states',
+    area: 'dashboard',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#6',
+    status: 'active',
+  },
+  {
+    id: 'P-B1-03',
+    title: 'WorldHeader and all-state TodayCard handling',
+    area: 'dashboard',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#6',
+    status: 'active',
+  },
+  {
+    id: 'P-B1-04',
+    title: 'Arcana atmosphere tokens and WCAG contrast',
+    area: 'dashboard',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#7',
+    status: 'active',
+  },
+  {
+    id: 'P-B1-05',
+    title: 'Completion transition, live announcement, and meter animation',
+    area: 'dashboard',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#8',
+    status: 'active',
+  },
+  {
+    id: 'P-B1-06',
+    title: 'Dashboard accessibility, keyboard order, and copy audit',
+    area: 'dashboard',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#12',
+    status: 'active',
+  },
+  {
+    id: 'P-B1-06-SR',
+    title: 'Dashboard real screen reader pass',
+    area: 'dashboard',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#12',
+    status: 'manual',
+    checklist: [
+      'Navigate Dashboard with NVDA or VoiceOver from skip/top landmark through TodayCard, WorldHeader, and ProgressStrip.',
+      'Verify polite aria-live region announces completion XP/level transition without interrupting navigation.',
+      'Verify ProgressStrip meter exposes current XP and level via aria-valuenow / aria-valuetext.',
+    ],
+  },
+  {
+    id: 'P-GUARD-01',
+    title: 'Dashboard and selector progression-math / color guard',
+    area: 'integrity',
+    docRef: 'docs/B1_LIVING_DASHBOARD_SPEC.md#3',
+    status: 'active',
+  },
+  {
+    id: 'P-SRV-01',
+    title: 'Email error classifier uses structured codes, not message digits',
+    area: 'server',
+    docRef: 'docs/COMPLETION_ROADMAP.md#P0-6',
+    status: 'active',
+  },
+  {
+    id: 'P-PRF-01',
+    title: 'Feature Proof system: exception hygiene, runner exit code, diagnostics UI',
+    area: 'proof',
+    docRef: 'docs/AGENT_MASTER_PROMPT.md#4',
+    status: 'active',
+  },
+  {
+    id: 'P-B6-01',
+    title: 'Ritual distraction box has Add button, Enter hint, and separate Pause',
+    area: 'ritual',
+    docRef: 'docs/AGENT_MASTER_PROMPT.md#WP2',
+    status: 'active',
+  },
+  {
+    id: 'P-B6-02',
+    title: 'Ritual mutually disables Nothing pulled me away and distraction logging',
+    area: 'ritual',
+    docRef: 'docs/AGENT_MASTER_PROMPT.md#WP2',
+    status: 'active',
+  },
+  {
+    id: 'P-B6-03',
+    title: 'Ritual enforces engine-exported minimum sitting time before completion',
+    area: 'ritual',
+    docRef: 'docs/AGENT_MASTER_PROMPT.md#WP2',
+    status: 'active',
+  },
+  {
+    id: 'P-B6-04',
+    title: 'Ritual keeps compact timer visible while closing form is in view',
+    area: 'ritual',
+    docRef: 'docs/AGENT_MASTER_PROMPT.md#WP2',
+    status: 'active',
+  },
+  {
+    id: 'P-B6-05',
+    title: 'Ritual corner brackets, pill selection semantics, 44px targets, and reflection counter',
+    area: 'ritual',
+    docRef: 'docs/AGENT_MASTER_PROMPT.md#WP2',
+    status: 'active',
+  },
+  {
+    id: 'P-B6-06',
+    title: 'Ritual helper text describes real rubric criteria without fake preview',
+    area: 'ritual',
+    docRef: 'docs/AGENT_MASTER_PROMPT.md#WP2',
+    status: 'active',
+  },
+])

@@ -17,6 +17,7 @@ export function applySettings(state, patch) {
   if (patch.reminders !== undefined) s.reminders = Boolean(patch.reminders)
   if (/^([01]\d|2[0-3]):[0-5]\d$/.test(patch.reminderTime || '')) s.reminderTime = patch.reminderTime
   if (patch.soundEnabled !== undefined) s.soundEnabled = Boolean(patch.soundEnabled)
+  if (patch.showDiagnostics !== undefined) s.showDiagnostics = Boolean(patch.showDiagnostics)
   return { ...state, settings: s }
 }
 

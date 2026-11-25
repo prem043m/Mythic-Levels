@@ -13,6 +13,7 @@ import Plan from '@/pages/Plan'
 import Ritual from '@/pages/Ritual'
 import Coach from '@/pages/Coach'
 import Settings from '@/pages/Settings'
+import Diagnostics from '@/pages/Diagnostics'
 import { VerifyEmail, ForgotPassword, ResetPassword } from '@/pages/AuthPages'
 import { useReminder } from '@/hooks/useReminder'
 import { Journal, Analytics, Profile } from '@/pages/Others'
@@ -73,6 +74,7 @@ export default function App() {
           <Route path="/plan" element={<Navigate to="/quests" replace />} />
           <Route path="/coach" element={<Coach />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/diagnostics" element={<Diagnostics />} />
           <Route path="/journal" element={<Journal />} />
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/profile" element={<Profile />} />
