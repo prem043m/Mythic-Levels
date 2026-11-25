@@ -83,7 +83,7 @@ Detailed R-task text lives in RPG_PROGRESSION_IMPLEMENTATION_ROADMAP.md. This ta
 |---|---|---|---|---|
 | A-R1 | Additive SQLite schema | ALG-10 (tables, append-only triggers) | Migrations apply to an empty and a populated database. UPDATE and DELETE on ledger tables are rejected. Existing tests still pass | P1-1 |
 | A-R2 | Evaluator and reward policy | ALG-01, 02, 03, 04, 05 | Fixtures per phase pass. Property tests pass. Parity tests prove "Preserve" formulas equal current client output. Client-sent threshold is ignored | A-R1, V-1 to V-5 verified |
-| A-R3 | Stage command and atomic ledger | ALG-06, ALG-10 | Replaying a request leaves one ledger set. Concurrent commands resolve cleanly. Fault injection leaves no partial state. `dateKey` is server-owned. The command itself enforces the daily stage cap and linear Gate unlock (`409 daily-cap-reached`, `409 stage-locked`) | A-R2 |
+| A-R3 | Stage command and atomic ledger | ALG-06, ALG-10 | Replaying a request leaves one ledger set. Concurrent commands resolve cleanly. Fault injection leaves no partial state. `dateKey` is server-owned. The command itself enforces the daily stage cap and linear Gate unlock (`409 daily-stage-limit`, and the engine's existing error for locked stages) | A-R2 |
 | A-R4 | Read APIs | none new | `GET /api/progression` returns per-stage attempt, seal and deferred state. History and character endpoints match the API design. Every reward carries a structured explanation | A-R3 |
 | A-R5 | Ritual, revision and seal commands | ALG-03, 05 | Seal requires mastery met on the server. Seal no longer counts toward achievement counters if that "Change" is approved | A-R4 |
 | A-R6 | V1 migration | ALG-11 | Five fixtures pass (new, identical, local-ahead, server-ahead, conflicting). Import creates no rewards. `needs-review` locks mutations and resolution is idempotent | A-R5, P1-3 |
@@ -107,7 +107,7 @@ Runs in parallel with Track A. Uses the existing recommender, config and Ceremon
 | B4 | **Level-up and Gate ceremonies.** Short, skippable | Fires on level-up and Gate seal. Under about 5 seconds and skippable. Respects reduced-motion settings. No unlock is implied that RULES does not grant |
 | B5 | **Daily variety (authored pool, seeded).** Same quest all day, different next day | Same player and date give the same quest. A new day gives a different variant. Pool file is validated on load. Moves to the server selector in P2-4 |
 
-**Status (2026-11-24):** B1 slices 1 to 4 are committed (`d3131a0`, `40f35ab`, `88587d2`, `6cb1554`). After slice 4: 388 client plus 79 server tests = 467, lint 0 errors, build OK. An earlier report of 516 tests was a transcription error (the real total after slice 3 was 449).
+**Status (2026-11-24):** B1 slices 1 to 5 are committed (`d3131a0`, `40f35ab`, `88587d2`, `6cb1554`, `49114cc`). After slice 4: 388 client plus 79 server tests = 467, lint 0 errors, build OK. An earlier report of 516 tests was a transcription error (the real total after slice 3 was 449).
 
 **Milestone M1** is reached when B1–B5 are done.
 

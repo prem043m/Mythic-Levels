@@ -32,6 +32,7 @@ Checked by running the repo on branch `update/v5` and reading the source. Baseli
 | V-4 | Evidence fields per phase: recognition (situation, reflection; optional difficulty), observation (situation, difficulty, outcome), practice (action, outcome), resistance (action, difficulty, outcome), application (situation, action, outcome), challenge (action, difficulty, outcome, reflection), trial (outcome, reflection). The code field `difficulty` is `challengeContext` in the R0 public contract. **No maximum string length is enforced today**; there is only a 12-character minimum in `reflection.js` | `protocol.js`, `dayPath.js`, `reflection.js` |
 | V-5 | `recommendNextPractice(state, today)` builds candidates by rule, then ranks them by a weighted score (`EVAL.ranking` over gate, need, fit, time, recovery). Output `kind` is one of `stage`, `re-entry`, `revise`, `ritual`, `tomorrow` (2 stages already done today) or `next-gate`. Fields: gateId, attribute, focus, kind, title, minutes, stageDay, context, scaffold, reason, difficultySuggestion, offset, ranking. It already contains an adaptive layer (`adapt.offset`, `needsRecovery`, `difficultySuggestion`) | `recommend.js` |
 | V-6 | Streak uses local `YYYY-MM-DD` keys and the player's `availableDays`. Same day: no change. No available day skipped: `current + 1` and `longest` updated. At least one available day skipped: `current = 1`, `interrupted = true`, kind `returned`. XP and progress are untouched | `streak.js`, RULES §25 |
+| V-7 | The existing rule-based evaluator (`ruleBasedEvaluator` and `evaluateSubmission` in `src/services/evaluation/engine.js`) already scores these criteria: `actionSpecificity`, `difficultyAwareness`, `reflectionQuality`, `length`, `duplicate` and `taskRelevance`. Statuses include `ACCEPTED` and `REVIEW_REQUIRED` (when `taskRelevance` is 0 and `actionSpecificity` ≥ 50). `qualityScore` scales attribute gains only. `taskRelevance` gives partial credit for even 1–2 words that match the Gate's broad vocabulary, so a loosely related or off-topic text can still be `ACCEPTED` | `src/services/evaluation/engine.js`, your audit |
 
 Numbers marked **(proposed)** below are starting values, not decisions.
 
@@ -89,7 +90,9 @@ Proposed module layout, one file per algorithm, all pure: `server/progression/{c
 
 **Naming and limits (V-4):** the code's evidence field `difficulty` is exposed as `challengeContext` in the public contract, so the API adapter maps one to the other. Maximum string lengths do not exist in the code today, so the R0 limits are a new restriction. The client must show those limits (maxlength and a counter) before the server enforces them, so a player's long text is never rejected by surprise. Legacy evidence imported by migration is not re-evaluated against the new limits.
 
-**Known gap (your own audit, 2026-11-25):** an off-topic Stage 6 submission was accepted. The deterministic evaluator checks shape, length and structure, so it cannot tell whether the text answers the prompt. Options for decision D-14: (a) accept it as an inherent limit, since there are no leaderboards and the only person misled is the player; (b) an advisory AI note ("this looks unrelated, want to revise?") that never blocks and never changes rewards (RULES §97); (c) a deterministic **relevance criterion**: overlap between the submission's terms and the stage prompt plus the Gate's vocabulary (BM25-style scoring with a calibrated threshold), failing as `needs-revision` with a neutral message. Option (c) is a rule change, so it needs the §75 protocol and fixtures built from real accepted and off-topic examples.
+**Existing criteria are the baseline (V-7).** The evaluator already has `actionSpecificity`, `difficultyAwareness`, `reflectionQuality`, `length`, `duplicate` and `taskRelevance`, with statuses such as `ACCEPTED` and `REVIEW_REQUIRED`. The server evaluator ports these exactly (Preserve), and maps the engine's status names to the API's verdicts in one documented table. My criteria list above is therefore not a new design. It is the existing one.
+
+**Known gap (your own audit, 2026-11-25):** an off-topic Stage 6 submission was accepted. `taskRelevance` already exists, but it gives partial credit for 1–2 words that match the Gate's broad vocabulary, so a loosely related text clears it. Options for decision D-14: (a) accept it as an inherent limit, since there are no leaderboards and the only person misled is the player; (b) an advisory AI note ("this looks unrelated, want to revise?") that never blocks and never changes rewards (RULES §97); (c) **tighten the existing `taskRelevance`**: match against the stage's own prompt terms and not only the Gate-wide vocabulary, and require a minimum overlap, with the threshold calibrated on real accepted and off-topic examples. Option (c) changes an existing rule, so it needs the §75 protocol and fixtures.
 
 **Decision needed:** R0 phase schema rows, and the string limits.
 
@@ -98,6 +101,8 @@ Proposed module layout, one file per algorithm, all pure: `server/progression/{c
 ### ALG-02 Near-duplicate detector
 
 **Purpose:** Catch pasted, recycled or trivially edited reflections without storing the text.
+
+**Overlap (V-7):** the evaluator already has a `duplicate` criterion. Before building this, inventory how it works (what it compares against, whether it needs raw prior text) and keep its behavior. The SimHash design below is needed only if the server cannot keep raw prior text (privacy decision) and so must compare fingerprints instead. In that case it is a port of the existing criterion to a fingerprint form, with parity fixtures.
 
 **Algorithm:** SimHash, 64-bit.
 1. Tokenize the normalized text into lowercase alphanumeric words.
@@ -136,16 +141,16 @@ Proposed module layout, one file per algorithm, all pure: `server/progression/{c
 2. Look up the stage's base reward from the policy table (**Preserve** the existing values).
 3. XP = `scaleXp(base, difficultyMode)` = `Math.round(base × factor)` with factors 0.9 / 1.0 / 1.15. Round **per award**, exactly as `applyRewards` does today (V-3). Do not sum first and round once.
 4. Apply first-completion-only: a stage already credited returns no XP.
-5. Attribute gains use the existing scaling and cap. Unlocks follow the linear Gate rule only.
+5. Attribute gains use the existing quality-scaled `scaleAttributes` and its cap. Unlocks follow the linear Gate rule only.
 6. Emit entries in a fixed order so the ledger is reproducible.
 
 **Quality is not a factor in XP (as built, V-3):** XP is `base × difficulty`, rounded per award. Quality decides acceptance and feeds mastery. This is why a lower-quality Stage 6 paid more than Stage 5 in live testing: later stages have a higher base. Preserve it (decision D-14) and say it plainly in the reward explanation (B2).
 
 **Complexity:** O(1) per submission.
 
-**Server-owned preconditions (your own audit, 2026-11-25):** today the daily cap (`maxStagesPerDay` = 2) and the linear Gate unlock are visible in the recommender and the UI. The server command must enforce both itself, rejecting a third stage on the same `dateKey` with `409 daily-cap-reached` and a locked Gate or out-of-order stage with `409 stage-locked`, whatever the client sends. Tests: a client that posts a third stage, or a locked Gate's stage directly, is refused.
+**Server-owned preconditions (your own audit, 2026-11-25):** today the daily cap (`maxStagesPerDay` = 2) and the linear Gate unlock are visible in the recommender and the UI. The server command must enforce both itself, rejecting a third stage on the same `dateKey` with `409 daily-stage-limit` and a locked Gate or out-of-order stage with `409 stage-locked`, whatever the client sends. `daily-stage-limit` is the engine's existing error name, and the locked-stage error should reuse the engine's existing name too. Today the cap counts completions whose `completedDate` equals a client-supplied day key, and all checks are client-side, so changing the device date or editing the save sidesteps them. The server-owned `dateKey` (ALG-06) closes that. Tests: a client that posts a third stage, or a locked Gate's stage directly, is refused.
 
-**Reward basis (V-3):** XP comes from the stage's base reward and the difficulty factor. Evaluation quality decides acceptance and mastery, not XP. So a later stage can pay more than an earlier one even with a lower quality score. That is current behavior, and this spec preserves it. If you want rewards to depend on quality, that is a new rule and a separate decision.
+**Reward basis (V-3):** XP, CP and AP come from the stage's base reward and the difficulty factor (`applyRewards`). Evaluation quality (`qualityScore`) decides acceptance and mastery and scales **attribute gains only** (`scaleAttributes`). For example, beast-02 Stage 5 pays 28 XP and Stage 6 pays 40 XP before the difficulty factor, so a later stage can pay more than an earlier one even with a lower quality score. That is current behavior, and this spec preserves it. If you want rewards to depend on quality, that is a new rule and a separate decision.
 
 **Invariants and tests (property-based)**
 - Every `amount ≥ 0`.
@@ -393,7 +398,7 @@ PRNG: mulberry32 (a small 32-bit generator, easy to port and test).
 | D-11 | Migration privacy path and conflict-resolution authority | ALG-11 |
 | D-12 | Align the plan's morning slot with the recommender (cap, re-entry and scaffold aware) | ALG-08 |
 | D-13 | Treatment of `progress.dailyPlans` in the migration and after the `/api/save` cutover (proposed: non-progression user data, imported as is, no ledger) | ALG-11 |
-| D-14 | Off-topic submissions: accept as a limit, advisory AI note, or deterministic relevance criterion | ALG-01 |
+| D-14 | Off-topic submissions: accept as a limit, advisory AI note, or tighten the existing `taskRelevance` criterion | ALG-01 |
 | D-13 | Add the deterministic relevance criterion to the evaluator (off-topic text needs revision) | ALG-01 |
 | D-14 | Confirm that XP depends on stage and difficulty, not quality (quality affects acceptance and mastery) | ALG-03 |
 
