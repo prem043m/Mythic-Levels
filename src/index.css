@@ -177,11 +177,11 @@ body::before {
 /* ---------- Ancient chamber: ornament + ritual ---------- */
 .ornate { position: relative; }
 .ornate::before, .ornate::after {
-  content: ''; position: absolute; width: 18px; height: 18px; pointer-events: none;
+  content: ''; position: absolute; width: 16px; height: 16px; pointer-events: none;
   border: 1px solid color-mix(in srgb, var(--accent, var(--color-ancient)) 75%, transparent);
 }
-.ornate::before { top: 6px; left: 6px; border-right: 0; border-bottom: 0; }
-.ornate::after { bottom: 6px; right: 6px; border-left: 0; border-top: 0; }
+.ornate::before { top: 10px; left: 10px; border-right: 0; border-bottom: 0; border-top-left-radius: 4px; }
+.ornate::after { bottom: 10px; right: 10px; border-left: 0; border-top: 0; border-bottom-right-radius: 4px; }
 .ritual-bg {
   background:
     radial-gradient(ellipse at 50% 15%, color-mix(in srgb, var(--color-mystic) 22%, transparent), transparent 58%),

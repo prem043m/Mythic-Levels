@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useGameStore } from '@/store/useGameStore'
 import { getGateById } from '@/data/catalog'
-import { ritualSpec, liveAttempt, activeMs } from '@/services/progression/ritual'
+import { ritualSpec, liveAttempt, activeMs, activeMinutes } from '@/services/progression/ritual'
 import RubricLive from '@/components/RubricLive'
 import { Ring, Btn } from '@/components/ui'
 import { ROUTES } from '@/config/routes'
 
 const ERR = {
-  'too-short': (r) => `You have ${r.minutes} of the ${r.needed} active minutes this ritual needs. Keep going; nothing is lost.`,
+  'too-short': (r) => `You have ${r.minutes} of the ${r.needed} active minutes this ritual needs. Keep going; your progress is safe.`,
   'observation-missing': () => 'Record what pulled you away, or confirm that nothing did.',
   'outcome-missing': () => 'Say whether you achieved the objective: yes, partly or no. An honest “no” is welcome.',
   'self-assessment-missing': () => 'Rate how well you held to your intention, from 1 to 5.',
@@ -41,9 +41,20 @@ export default function Ritual() {
     return r
   }
   const ms = attempt ? activeMs(attempt, now) : 0
+  const mins = attempt ? activeMinutes(attempt, now) : 0
+  const meetsMinimum = mins >= spec.minMinutes
+  const hasInterruptions = (attempt?.interruptions?.length || 0) > 0
   const others = Object.values(rec.days).map((d) => d.reflection || '')
+  const addDistraction = () => {
+    const trimmed = f.note.trim()
+    if (!trimmed || f.none) return
+    const paused = run('pause', { note: trimmed })
+    if (paused.ok) run('resume', {})
+    set('note', '')
+    set('none', false)
+  }
   const finish = () => {
-    const r = run('finish', { outcome: f.outcome, noInterruptions: f.none, selfRating: f.rating, reflection: f.reflection })
+    const r = run('finish', { outcome: f.outcome, noInterruptions: hasInterruptions ? false : f.none, selfRating: f.rating, reflection: f.reflection })
     if (r.ok) nav(`/gate/${gateId}`)
   }
 
@@ -83,6 +94,12 @@ export default function Ritual() {
 
         {(attempt?.status === 'active' || attempt?.status === 'paused') && (
           <>
+            <div className="sticky top-2 z-10 mb-4 rounded-xl border border-ancient-dim/40 bg-obsidian/95 px-4 py-2.5 backdrop-blur flex items-center justify-between gap-3" aria-label="Compact ritual timer">
+              <span className="font-display text-lg text-ancient tabular-nums">{mmss(ms)}</span>
+              <span className="text-xs text-muted">
+                {attempt.status === 'active' ? 'Active' : 'Paused'} · {mins} of {spec.minMinutes} min minimum
+              </span>
+            </div>
             <section className="flex flex-col items-center gap-4" aria-label="The sitting">
               <Ring size={190} value={ms / (spec.targetMinutes * 60000)} label={`Active time ${mmss(ms)}`}>
                 <span className="text-center"><span className="font-display text-4xl text-ancient block" aria-live="off">{mmss(ms)}</span><span className="text-xs text-muted">of {spec.targetMinutes} min · min {spec.minMinutes}</span></span>
@@ -91,28 +108,70 @@ export default function Ritual() {
               {attempt.status === 'active' ? (
                 <div className="w-full panel rounded-xl p-4 space-y-2">
                   <label className="block text-sm">Something pulled you away? Note it, then return.
-                    <input className={field} maxLength={280} placeholder="What pulled you away?" value={f.note} onChange={(e) => set('note', e.target.value)} /></label>
-                  <Btn variant="ghost" onClick={() => { run('pause', { note: f.note }); set('note', '') }}>{f.note.trim() ? 'Record interruption and pause' : 'Pause'}</Btn>
+                    <div className="mt-1 flex gap-2">
+                      <input
+                        className={field}
+                        maxLength={280}
+                        placeholder="What pulled you away?"
+                        disabled={f.none && !hasInterruptions}
+                        value={f.note}
+                        onChange={(e) => set('note', e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            addDistraction()
+                          }
+                        }}
+                      />
+                      <Btn type="button" variant="ghost" onClick={addDistraction} disabled={!f.note.trim() || (f.none && !hasInterruptions)}>Add</Btn>
+                    </div>
+                  </label>
+                  <p className="text-xs text-muted">
+                    {f.none && !hasInterruptions
+                      ? 'Disabled while “Nothing pulled me away” is checked.'
+                      : 'Press Enter or click Add to log a distraction without pausing.'}
+                  </p>
+                  <Btn type="button" variant="ghost" onClick={() => run('pause', {})}>Pause</Btn>
                 </div>
               ) : <Btn onClick={() => run('resume', {})}>Resume the sitting</Btn>}
-              {attempt.interruptions.length > 0 && <p className="text-xs text-muted">{attempt.interruptions.length} interruption(s) recorded.</p>}
+              {hasInterruptions && <p className="text-xs text-muted">{attempt.interruptions.length} interruption(s) recorded.</p>}
             </section>
 
             <section className="panel ornate rounded-xl p-6 mt-8 space-y-4" aria-label="Closing">
               <h2 className="font-display text-ancient">II · Closing the ritual</h2>
               <fieldset><legend className="text-sm mb-1">Did you achieve the objective?</legend>
-                <div className="flex gap-2">{[['yes', 'Yes'], ['partly', 'Partly'], ['no', 'No']].map(([v, l]) => (
-                  <label key={v} className={`cursor-pointer rounded-full border px-4 py-1 ${f.outcome === v ? 'border-ancient bg-ancient/15' : 'border-white/20'}`}><input type="radio" name="outcome" className="sr-only" checked={f.outcome === v} onChange={() => set('outcome', v)} />{l}</label>))}</div></fieldset>
-              {attempt.interruptions.length === 0 && <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={f.none} onChange={(e) => set('none', e.target.checked)} /> Nothing pulled me away during the sitting.</label>}
+                <div className="flex flex-wrap gap-2">{[['yes', 'Yes'], ['partly', 'Partly'], ['no', 'No']].map(([v, l]) => (
+                  <label key={v} className={`cursor-pointer min-h-[44px] inline-flex items-center rounded-full border px-4 py-1 ${f.outcome === v ? 'border-ancient bg-ancient/25 text-ancient font-semibold ring-1 ring-ancient/60' : 'border-white/20'}`}><input type="radio" name="outcome" className="sr-only" checked={f.outcome === v} onChange={() => set('outcome', v)} />{l}</label>))}</div></fieldset>
+              <div className="space-y-1">
+                <label className="flex gap-2 items-center min-h-[44px] text-sm">
+                  <input
+                    type="checkbox"
+                    disabled={hasInterruptions}
+                    checked={!hasInterruptions && f.none}
+                    onChange={(e) => set('none', e.target.checked)}
+                  />
+                  <span>Nothing pulled me away during the sitting.</span>
+                </label>
+                {hasInterruptions && (
+                  <p className="text-xs text-muted">Disabled because you logged a distraction above.</p>
+                )}
+              </div>
               <fieldset><legend className="text-sm mb-1">How well did you hold to your intention? (1–5)</legend>
-                <div className="flex gap-2">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" aria-pressed={f.rating === n} onClick={() => set('rating', n)} className={`h-10 w-10 rounded-full border ${f.rating === n ? 'border-ancient bg-ancient/20' : 'border-white/20'}`}>{n}</button>)}</div></fieldset>
+                <div className="flex flex-wrap gap-2">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" aria-pressed={f.rating === n} onClick={() => set('rating', n)} className={`min-h-[44px] min-w-[44px] rounded-full border ${f.rating === n ? 'border-ancient bg-ancient/25 text-ancient font-semibold ring-1 ring-ancient/60' : 'border-white/20'}`}>{n}</button>)}</div></fieldset>
               <label className="block text-sm">Reflection
                 <ul className="text-xs text-muted list-disc pl-5 mb-1">{spec.prompts.map((p) => <li key={p}>{p}</li>)}</ul>
-                <textarea className={field} rows={6} value={f.reflection} onChange={(e) => set('reflection', e.target.value)} /></label>
+                <textarea className={field} rows={6} value={f.reflection} onChange={(e) => set('reflection', e.target.value)} />
+                <span className="mt-1 block text-xs text-muted">{f.reflection.trim().length} characters · {f.reflection.trim() ? f.reflection.trim().split(/\s+/).length : 0} words</span>
+              </label>
               <RubricLive text={f.reflection} gate={gate} phase="ritual" others={others} />
+              {!meetsMinimum && (
+                <p role="status" className="text-xs text-muted">
+                  {ERR['too-short']({ minutes: mins, needed: spec.minMinutes })}
+                </p>
+              )}
               {msg && <p role="alert" className="text-ember text-sm">{msg}</p>}
               <div className="flex gap-2 flex-wrap">
-                <Btn onClick={finish}>Complete the ritual</Btn>
+                <Btn onClick={finish} disabled={!meetsMinimum}>Complete the ritual</Btn>
                 <Btn variant="ghost" onClick={() => confirm('Set this attempt aside? You can begin again later; your stages are safe.') && run('abandon', {})}>Set aside</Btn>
               </div>
             </section>
