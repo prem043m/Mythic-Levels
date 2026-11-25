@@ -108,7 +108,7 @@ test('authenticated SMTP fails closed when TLS is unavailable', async () => {
   }
 })
 
-test('classifies errors by structured code and SMTP protocol prefixes, not random message digits', () => {
+test('PROOF[P-SRV-01] classifies errors by structured code and SMTP protocol prefixes, not random message digits', () => {
   // Connection errors containing port numbers with 4xx or 5xx digits
   const connectionPort57090 = new Error('connect EACCES 127.0.0.1:57090')
   connectionPort57090.code = 'EACCES'
