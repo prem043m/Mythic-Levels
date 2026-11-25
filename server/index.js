@@ -493,6 +493,116 @@ export function createApp({
       semanticInFlight.delete(userKey)
     }
   }
+  const handleSemanticAdvisory = async (req, res) => {
+    if (req.method !== 'POST') {
+      res.setHeader('allow', 'POST')
+      return send(res, 405, { error: 'method-not-allowed' })
+    }
+    const contentType = req.headers['content-type'] || ''
+    if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+      return send(res, 415, { error: 'unsupported-content-type' })
+    }
+    const ipKey = req.socket.remoteAddress || 'unknown'
+    if (semanticRateLimited(ipKey, ipKey)) {
+      return send(res, 429, { error: 'rate-limited' })
+    }
+
+    let controller
+    let timeout
+    let timedOut = false
+    const abortForDisconnect = () => {
+      if (!res.writableEnded) controller?.abort()
+    }
+
+    try {
+      const body = await readJson(req, SEMANTIC_MAX_BODY)
+      const allowedKeys = new Set(['gateId', 'stageId', 'fields'])
+      if (Object.keys(body).some((key) => !allowedKeys.has(key))
+        || typeof body.gateId !== 'string'
+        || typeof body.stageId !== 'string'
+        || !isRecord(body.fields)) {
+        return send(res, 400, { error: 'invalid-request' })
+      }
+      const fieldEntries = Object.entries(body.fields)
+      if (fieldEntries.length === 0 || fieldEntries.some(([field, value]) => (
+        !EVIDENCE_TYPES.includes(field)
+        || typeof value !== 'string'
+        || !hasNarrativeContent(value)
+        || [...value].length > SEMANTIC_MAX_FIELD_CHARS
+      ))) {
+        return send(res, 400, { error: 'invalid-request' })
+      }
+
+      const semantic = createSemanticInput({
+        gateId: body.gateId,
+        stageId: body.stageId,
+        fields: body.fields,
+      })
+      if (!semantic.valid) return send(res, 400, { error: 'invalid-request' })
+      const input = semantic.input
+      if (!isTrustedSemanticInput(input)) return send(res, 500, { error: 'server-error' })
+
+      controller = new AbortController()
+      req.once('aborted', abortForDisconnect)
+      res.once('close', abortForDisconnect)
+
+      let raw
+      try {
+        const provider = getSemanticProvider()
+        const deadline = new Promise((_, reject) => {
+          timeout = setTimeout(() => {
+            timedOut = true
+            controller.abort()
+            reject(new Error('semantic-provider-timeout'))
+          }, Math.min(semanticProviderDeadlineMs, 8_000))
+        })
+        raw = await Promise.race([
+          Promise.resolve().then(() => provider.interpret(input, { signal: controller.signal })),
+          deadline,
+        ])
+      } catch (error) {
+        if (req.aborted || res.destroyed) return
+        const code = error instanceof GeminiSemanticProviderError ? error.code : error?.code
+        if (timedOut || code === 'TIMEOUT' || (code === 'CANCELLED' && controller.signal.aborted)) {
+          return send(res, 504, { error: 'provider-timeout' })
+        }
+        if (code === 'INVALID_RESPONSE') return send(res, 502, { error: 'invalid-provider-output' })
+        return send(res, 503, { error: 'provider-unavailable' })
+      } finally {
+        clearTimeout(timeout)
+        req.removeListener('aborted', abortForDisconnect)
+        res.removeListener('close', abortForDisconnect)
+      }
+
+      const validation = normalizeSemanticOutput(raw, input)
+      if (!validation.valid) return send(res, 502, { error: 'invalid-provider-output' })
+
+      const actionStatus = validation.value.action.status
+      const evidenceCount = validation.value.action.evidence.length
+      const onTopic = evidenceCount > 0 || actionStatus === 'COMPLETED' || actionStatus === 'ATTEMPTED'
+      const strongCodes = []
+      if (evidenceCount > 0) strongCodes.push('HAS_ACTION_EVIDENCE')
+      if (actionStatus === 'COMPLETED') strongCodes.push('CLEAR_COMPLETION')
+      const addCodes = []
+      if (actionStatus === 'UNCLEAR' || actionStatus === 'NONE' || actionStatus === 'NOT_PERFORMED') {
+        addCodes.push('ADD_CONCRETE_ACTION')
+      }
+      if (evidenceCount === 0) addCodes.push('ADD_SPECIFIC_DETAIL')
+
+      return send(res, 200, {
+        advisory: true,
+        progressionModified: false,
+        onTopic,
+        statusCode: `ACTION_${actionStatus}`,
+        strongCodes,
+        addCodes,
+      })
+    } catch (error) {
+      if (req.aborted || res.destroyed) return
+      if (error?.requestError) return send(res, error.status, { error: error.code })
+      return send(res, 500, { error: 'server-error' })
+    }
+  }
   const handleCommitmentApi = async (req, res, url) => {
     const collectionRoute = url.pathname === '/api/commitments'
     const actionMatch = /^\/api\/commitments\/([^/]+)\/(extend|complete|abandon|recover)$/.exec(url.pathname)
@@ -645,6 +755,7 @@ export function createApp({
       if (!url.pathname.startsWith('/api/')) return serveStatic(staticDir, url.pathname, res)
       if (route === 'GET /api/health') return send(res, 200, { ok: true })
       if (url.pathname === '/api/semantic-analysis') return await handleSemanticAnalysis(req, res)
+      if (url.pathname === '/api/semantic-advisory') return await handleSemanticAdvisory(req, res)
       if (url.pathname === '/api/commitments' || url.pathname.startsWith('/api/commitments/')) {
         return await handleCommitmentApi(req, res, url)
       }

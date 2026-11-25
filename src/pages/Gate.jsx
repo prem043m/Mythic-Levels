@@ -10,6 +10,8 @@ import Ceremony from '@/components/Ceremony'
 import Emblem from '@/components/Emblem'
 import { GateEmblem } from '@/components/ProgressionIdentity'
 import RubricLive from '@/components/RubricLive'
+import AdvisoryFeedback from '@/components/AdvisoryFeedback'
+import { requestSemanticAdvisory } from '@/services/evaluation/advisory'
 import { protocolFor, narrativeOf } from '@/services/evaluation/protocol'
 import { EVAL } from '@/config/evaluation'
 import { Panel, H, Btn, Bar } from '@/components/ui'
@@ -46,7 +48,7 @@ function Verdict({ v, attempts }) {
 }
 
 function Stage({ gate, day, rec, ev, available, limitReached }) {
-  const { complete, revise, seal } = useGameStore()
+  const { game, complete, revise, seal } = useGameStore()
   const protocol = useMemo(() => protocolFor(day), [day])
   const draft = rec.drafts?.[day.day]
   const [open, setOpen] = useState(Boolean(draft))
@@ -55,6 +57,7 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
   const [attempts, setAttempts] = useState(draft?.attempts || 0)
   const [text, setText] = useState('')
   const [err, setErr] = useState(null)
+  const [advisory, setAdvisory] = useState({ status: 'idle' })
   const entry = rec.days[day.day]
   const done = Boolean(entry?.completedAt)
   const others = gate.days.filter((d) => d.day !== day.day).map((d) => rec.days[d.day]?.reflection || '')
@@ -63,7 +66,17 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
   const submit = () => {
     setErr(null)
     const res = complete(gate.id, day.id, { submission: fields }, day.durationMinutes)
-    if (res.ok) { setOpen(false); setVerdict(null); return }
+    if (res.ok) {
+      setOpen(false)
+      setVerdict(null)
+      if (game?.settings?.semanticAdvisory) {
+        setAdvisory({ status: 'loading' })
+        requestSemanticAdvisory({ gateId: gate.id, stageId: day.id, fields }).then((r) => {
+          setAdvisory(r.ok ? { status: 'ready', advisory: r.advisory } : { status: 'error', code: r.code })
+        })
+      }
+      return
+    }
     if (res.error === 'not-accepted') { setVerdict(res.evaluation); setAttempts((n) => n + 1) } else setErr(ERR[res.error] || 'Could not complete this stage.')
   }
   const sealIt = () => {
@@ -86,6 +99,7 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
           <span className="text-xs text-muted shrink-0 capitalize">{day.phase === 'trial' ? 'integration' : day.phase}</span>
         </div>
         {done && badge && <p className={`text-xs mt-1 ${badge[1]}`}>{badge[0]}{ev.quality != null ? ` · quality ${ev.quality}` : ''}{ev.verification ? ' · self-reported' : ''}</p>}
+        <AdvisoryFeedback state={advisory} />
         {done && (
           <details className="mt-2 text-sm">
             <summary className="cursor-pointer text-muted">{ev?.status === 'needs-revision' || ev?.status === 'sealed' ? 'Strengthen this reflection' : 'Improve this reflection'}</summary>

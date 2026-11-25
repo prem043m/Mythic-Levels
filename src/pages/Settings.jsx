@@ -187,6 +187,19 @@ export default function Settings() {
             <input type="file" accept="application/json,.json" className="sr-only" onChange={onImport} /></label>
           <Btn variant="ghost" onClick={() => confirm('This permanently erases all progress on this device. Continue?') && reset()}>Erase all progress</Btn>
         </div></Panel>
+      <Panel><H>Advisory reflection feedback</H>
+        <label className="flex items-center gap-2 min-h-[44px]">
+          <input
+            type="checkbox"
+            checked={Boolean(s.semanticAdvisory)}
+            onChange={(e) => updateSettings({ semanticAdvisory: e.target.checked })}
+          />
+          <span>Enable advisory reflection feedback (Gemini)</span>
+        </label>
+        <p className="text-xs text-muted mt-1">
+          For owner review: When enabled, your stage reflection text is sent to Gemini through our server for non-binding advisory notes after submission. It never changes acceptance, XP, mastery, or rewards, and is not logged or saved by the server.
+        </p>
+      </Panel>
       <Panel><H>Diagnostics</H>
         <label className="flex items-center gap-2 min-h-[44px]">
           <input

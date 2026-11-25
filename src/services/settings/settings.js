@@ -18,6 +18,7 @@ export function applySettings(state, patch) {
   if (/^([01]\d|2[0-3]):[0-5]\d$/.test(patch.reminderTime || '')) s.reminderTime = patch.reminderTime
   if (patch.soundEnabled !== undefined) s.soundEnabled = Boolean(patch.soundEnabled)
   if (patch.showDiagnostics !== undefined) s.showDiagnostics = Boolean(patch.showDiagnostics)
+  if (patch.semanticAdvisory !== undefined) s.semanticAdvisory = Boolean(patch.semanticAdvisory)
   return { ...state, settings: s }
 }
 

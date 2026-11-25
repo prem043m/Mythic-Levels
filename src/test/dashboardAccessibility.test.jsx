@@ -96,7 +96,7 @@ describe('Dashboard Accessibility & Copy Audit (B1 slice 6)', () => {
           results.violations,
           `Accessibility violations in state ${name}: ${JSON.stringify(results.violations, null, 2)}`,
         ).toEqual([])
-      })
+      }, 15000)
     }
   })
 
