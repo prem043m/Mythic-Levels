@@ -10,16 +10,17 @@ import { GateEmblem } from '@/components/ProgressionIdentity'
  * @param {Object} props.gate - Gate object from catalog
  * @param {string} [props.className]
  */
-export function WorldHeader({ gate, className = '' }) {
+export function WorldHeader({ gate, headingLevel = 3, className = '' }) {
   const [isLoreOpen, setIsLoreOpen] = useState(false)
 
   if (!gate) return null
 
   const arcana = getArcana(gate.arcana)
   const loreText = gate.description || gate.lore || ''
+  const HeadingTag = `h${headingLevel}`
 
   return (
-    <header
+    <section
       className={`world-header chamber-section ${className}`}
       aria-label="Current journey header"
     >
@@ -30,9 +31,9 @@ export function WorldHeader({ gate, className = '' }) {
             <p className="world-eyebrow mb-0.5 text-xs text-muted tracking-wider uppercase">
               {arcana?.name || gate.arcana} · Gate {gate.gateNumber}
             </p>
-            <h1 className="font-display text-xl text-ink leading-tight m-0">
+            <HeadingTag className="font-display text-xl text-ink leading-tight m-0">
               {gate.name}
-            </h1>
+            </HeadingTag>
           </div>
         </div>
 
@@ -61,6 +62,6 @@ export function WorldHeader({ gate, className = '' }) {
           {loreText}
         </div>
       )}
-    </header>
+    </section>
   )
 }

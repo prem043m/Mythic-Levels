@@ -51,8 +51,6 @@ export default function Dashboard() {
     }
   }, [today?.progress])
 
-  if (!game) return null
-
   return (
     <div
       className={`world-chamber-page arcana-atmosphere arcana-${arcanaId} ${isAtmosphereShifting ? 'atmosphere-shift' : ''}`}
@@ -69,35 +67,41 @@ export default function Dashboard() {
       >
         {completion?.text || ''}
       </div>
-      <section className="chamber-introduction">
+      <header className="chamber-introduction">
         <div className="introduction-mark" aria-hidden="true">✦</div>
         <p className="world-eyebrow">The chamber is open · Level {level.level}</p>
         <h1>The World Chamber</h1>
         <p className="introduction-copy">
-          {gate ? `Seeker ${player.name}, the ${gate.name} waits within ${player.currentArcana}. Your next step is already before you.` : `Seeker ${player.name}, your path through the World is ready to unfold.`}
+          {gate ? `Seeker ${player?.name || 'Seeker'}, the ${gate.name} waits within ${player?.currentArcana || 'the Arcana'}. Your next step is already before you.` : `Seeker ${player?.name || 'Seeker'}, your path through the World is ready to unfold.`}
         </p>
-      </section>
+      </header>
 
-      {gate && <WorldHeader gate={gate} className="mb-6" />}
+      <main id="main-content">
+        <div className="chamber-today-wrap mb-6 flex flex-col gap-4">
+          <TodayCard viewModel={today} onRetry={() => load()} />
+          {today?.progress && (
+            <ProgressStrip
+              progress={today.progress}
+              initialProgress={initialProgress}
+            />
+          )}
+        </div>
 
-      <div className="chamber-today-wrap mb-6 flex flex-col gap-4">
-        <TodayCard viewModel={today} onRetry={() => load()} />
-        {today.progress && (
-          <ProgressStrip
-            progress={today.progress}
-            initialProgress={initialProgress}
-          />
+        {gate && <WorldHeader gate={gate} headingLevel={3} className="mb-6" />}
+
+        {game && (
+          <>
+            <ArcanaOverview game={game} />
+            <WorldTreePreview game={game} />
+
+            <div className="chamber-lower-grid">
+              <DailyQuestPreview game={game} recommendation={recommendation} />
+            </div>
+
+            <MilestonePanel game={game} gate={gate} mastery={mastery} recommendation={recommendation} />
+          </>
         )}
-      </div>
-
-      <ArcanaOverview game={game} />
-      <WorldTreePreview game={game} />
-
-      <div className="chamber-lower-grid">
-        <DailyQuestPreview game={game} recommendation={recommendation} />
-      </div>
-
-      <MilestonePanel game={game} gate={gate} mastery={mastery} recommendation={recommendation} />
+      </main>
     </div>
   )
 }

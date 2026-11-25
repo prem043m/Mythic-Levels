@@ -210,7 +210,11 @@ export function selectToday(state, dateKey, options = {}) {
 
   if (recommendation?.kind) viewModel.kind = recommendation.kind
   if (recommendation?.title) viewModel.title = recommendation.title
-  if (recommendation?.reason) viewModel.reason = recommendation.reason
+  if (recommendation?.reason) {
+    viewModel.reason = recommendation.kind === 're-entry'
+      ? recommendation.reason.replace(/nothing you earned is lost/i, 'all your progress is safe')
+      : recommendation.reason
+  }
   if (recommendation?.focus) viewModel.focus = recommendation.focus
   if (typeof recommendation?.stageDay === 'number') viewModel.stageDay = recommendation.stageDay
   if (typeof recommendation?.minutes === 'number' && recommendation.minutes > 0) {

@@ -241,7 +241,7 @@ describe('WorldHeader component', () => {
 
     renderWithRouter(<WorldHeader gate={fakeGate} />)
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('The Gremlin of Flickering Thoughts')
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('The Gremlin of Flickering Thoughts')
     expect(screen.getByText(/Beast · Gate 1/i)).toBeInTheDocument()
 
     const loreBtn = screen.getByRole('button', { name: /About this Gate/i })
@@ -277,7 +277,7 @@ describe('Dashboard integration and single primary action', () => {
     const { container } = renderWithRouter(<Dashboard />)
 
     // WorldHeader
-    expect(screen.getByRole('heading', { level: 1, name: /The Gremlin of Flickering Thoughts/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: /The Gremlin of Flickering Thoughts/i })).toBeInTheDocument()
 
     // TodayCard
     expect(screen.getByText('Your next step')).toBeInTheDocument()

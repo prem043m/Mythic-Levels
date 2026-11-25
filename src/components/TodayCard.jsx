@@ -37,6 +37,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
         aria-label="Loading today’s quest"
         aria-busy="true"
       >
+        <h2 className="sr-only">Loading today’s quest</h2>
         <div className="chamber-section-heading">
           <div className="flex items-center gap-2">
             <span className="w-16 h-5 rounded-full bg-white/10 inline-block" />
