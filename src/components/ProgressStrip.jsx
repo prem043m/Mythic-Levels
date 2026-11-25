@@ -1,22 +1,42 @@
+import { useState, useEffect } from 'react'
+
 /**
  * ProgressStrip displays character level XP, gate mastery, and streak.
  * Kept strictly separate; computes no progression logic or reward math.
  *
  * @param {Object} props
  * @param {import('@/selectors/today').ProgressSummary} props.progress
- * @param {string} [props.arcanaId]
+ * @param {import('@/selectors/today').ProgressSummary|null} [props.initialProgress]
  * @param {string} [props.className]
  */
-export function ProgressStrip({ progress, className = '' }) {
+export function ProgressStrip({ progress, initialProgress = null, className = '' }) {
+  const prefersReduced = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    : false
+
+  const [displayed, setDisplayed] = useState(() => (
+    initialProgress && !prefersReduced ? initialProgress : progress
+  ))
+
+  useEffect(() => {
+    if (initialProgress && !prefersReduced && displayed !== progress) {
+      const timer = setTimeout(() => {
+        setDisplayed(progress)
+      }, 50)
+      return () => clearTimeout(timer)
+    }
+  }, [progress, initialProgress, prefersReduced, displayed])
+
   if (!progress) return null
 
+  const target = displayed || progress
   const {
     characterLevel,
     xpIntoLevel,
     xpForLevel,
     gateMastery,
     streak,
-  } = progress
+  } = target
 
   const xpPercent = xpForLevel > 0
     ? Math.min(100, Math.round((xpIntoLevel / xpForLevel) * 100))

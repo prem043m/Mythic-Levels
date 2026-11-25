@@ -400,6 +400,11 @@ body::before {
   --atmosphere-tint: color-mix(in srgb, var(--color-cosmic) 8%, transparent);
 }
 
+.arcana-atmosphere.atmosphere-shift {
+  filter: brightness(1.15);
+  transition: filter 300ms ease-out;
+}
+
 .arcana-ambient-backdrop {
   position: absolute;
   top: 0;
@@ -463,6 +468,10 @@ body::before {
   .arcana-ambient-backdrop {
     animation: none !important;
     transform: none !important;
+  }
+  .arcana-atmosphere.atmosphere-shift {
+    filter: none !important;
+    transition: none !important;
   }
 }
 .chamber-introduction {

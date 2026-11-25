@@ -63,6 +63,34 @@ const dedupe = (state) => {
   return new Set(list).size === list.length ? state : { ...state, player: { ...state.player, achievements: [...new Set(list)] } }
 }
 
+export function toCompletionSummary(res) {
+  if (!res) return null
+  const xp = res.rewards?.xp || 0
+  const streak = typeof res.streak?.streak === 'number' ? res.streak.streak : null
+  const mastery = typeof res.mastery === 'number' ? res.mastery : null
+  const ascension = Boolean(res.ascension)
+  const sealed = Boolean(res.sealed)
+  const unlockedGate = Boolean(res.unlockedGate)
+
+  const parts = []
+  if (xp > 0) parts.push(`+${xp} XP`)
+  if (ascension) parts.push('Gate completed')
+  else if (sealed) parts.push('Stage sealed')
+  if (streak != null && streak > 0) parts.push(`streak ${streak}`)
+
+  const text = parts.length > 0 ? `Quest complete: ${parts.join(', ')}.` : 'Quest complete.'
+
+  return {
+    xp,
+    streak,
+    mastery,
+    ascension,
+    sealed,
+    unlockedGate,
+    text,
+  }
+}
+
 export const useGameStore = create((set, get) => {
   const resetCommitmentState = () => set({
     commitmentOverview: null,
@@ -148,6 +176,7 @@ export const useGameStore = create((set, get) => {
   status: 'loading', // loading | new | ready | error
   loadError: null,
   lastResult: null,
+  lastCompletion: null,
   saveError: false,
   auth: getAuth(), // { token, username, syncReady } | null
   sync: { status: 'idle', at: null, error: null },
@@ -165,7 +194,12 @@ export const useGameStore = create((set, get) => {
     if (!res.data) return set({ status: 'new', saveSyncPending: false })
     if (!validateLoadedState(res.data)) return set({ status: 'error', loadError: 'invalid' })
     localSaveVersion += 1
-    set({ game: dedupe(normalizeLoadedState(res.data)), status: 'ready', saveSyncPending: true })
+    set({
+      game: dedupe(normalizeLoadedState(res.data)),
+      status: 'ready',
+      saveSyncPending: true,
+      lastCompletion: null,
+    })
   },
   commit(state, { sync = true, serverConfirmed = false } = {}) {
     const next = dedupe(state)
@@ -185,7 +219,13 @@ export const useGameStore = create((set, get) => {
     const payload = typeof input === 'string' ? { reflection: input } : input
     // Date always comes from the local clock, never from the UI.
     const res = completeQuest(game, { gateId, questId, ...payload, durationMinutes, dateKey: todayKey() })
-    if (res.ok) { commit(res.state); set({ lastResult: res }) }
+    if (res.ok) {
+      commit(res.state)
+      set({
+        lastResult: res,
+        lastCompletion: toCompletionSummary(res),
+      })
+    }
     else if (res.error === 'not-accepted') commit(res.state) // keep the draft so feedback and attempts survive a reload
     return res
   },
@@ -205,7 +245,12 @@ export const useGameStore = create((set, get) => {
     const res = ritualAction(get().game, { gateId, action, payload, now: Date.now(), dateKey: todayKey() })
     if (res.ok) {
       get().commit(res.state)
-      if (action === 'finish') set({ lastResult: res })
+      if (action === 'finish') {
+        set({
+          lastResult: res,
+          lastCompletion: toCompletionSummary(res),
+        })
+      }
     }
     return res
   },
@@ -213,7 +258,12 @@ export const useGameStore = create((set, get) => {
     const res = reviseEvidence(get().game, { gateId, day, text })
     if (res.ok) {
       get().commit(res.state)
-      if (res.ascension || Object.keys(res.rewards || {}).length) set({ lastResult: res })
+      if (res.ascension || Object.keys(res.rewards || {}).length) {
+        set({
+          lastResult: res,
+          lastCompletion: toCompletionSummary(res),
+        })
+      }
     }
     return res
   },
@@ -222,9 +272,19 @@ export const useGameStore = create((set, get) => {
     const res = sealStage(get().game, { gateId, questId, durationMinutes, dateKey: todayKey() })
     if (res.ok) {
       get().commit(res.state)
-      if (res.ascension) set({ lastResult: res })
+      if (res.ascension) {
+        set({
+          lastResult: res,
+          lastCompletion: toCompletionSummary(res),
+        })
+      }
     }
     return res
+  },
+  consumeCompletion() {
+    const current = get().lastCompletion
+    if (current) set({ lastCompletion: null })
+    return current
   },
   clearResult() { set({ lastResult: null }) },
   exportJson() { return JSON.stringify(get().game, null, 2) },
@@ -239,7 +299,7 @@ export const useGameStore = create((set, get) => {
     clearTimeout(pushTimer)
     storage.clear()
     localSaveVersion += 1
-    set({ game: null, status: 'new', lastResult: null, saveSyncPending: false })
+    set({ game: null, status: 'new', lastResult: null, lastCompletion: null, saveSyncPending: false })
   },
 
   async loadCommitmentOverview() {
