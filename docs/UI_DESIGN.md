@@ -697,15 +697,42 @@ Example:
 
 ---
 
-# 31. DASHBOARD DAILY ACTION
+# 31. DASHBOARD DAILY ACTION & TODAY CARD PATTERN
 
-The current quest should be the dominant action.
+The current quest should be the dominant, primary action above the fold.
 
 A player should not need to navigate through multiple screens to determine what they should do today.
 
+### TodayCard Pattern
+A single dominant card driven purely by the pure `TodayViewModel` selector (`selectToday`), covering all player states without page reloads:
+- **Ready States** (`stage`, `scaffold`, `re-entry`, `revise`, `ritual`):
+  - Eyebrow: `"Your next step"`.
+  - Type Chip: Distinct pill badge for the current quest kind (Stage, Gentle, Re-entry, Revise, Ritual).
+  - Title (`h2`): Clear quest name or stage action.
+  - Reason: Calm, encouraging 1-sentence explanation why this quest was selected.
+  - Duration & Stage Day: Compact metadata pills (e.g. `Stage Day 1`, `~10 min`).
+  - Primary Action Button: High-contrast action button with verb-first copy (`Begin quest`, `Begin lighter step`, `Start small`, `Revisit`, `Begin ritual`) with 44px min target and visible focus ring.
+  - "Why this?" Disclosure: Collapsible details disclosure explaining the recommender's rationale.
+- **Done Today State** (`done-today` / `tomorrow`):
+  - Rest state triggered upon hitting the 2-stage daily cap (`GMP.maxStagesPerDay`).
+  - Calm "Rest now. The next stage opens tomorrow" message with secondary link to Journal.
+- **Gate Complete State** (`gate-complete` / `next-gate`):
+  - Congratulatory Gate seal status with primary action to `Begin next Gate`.
+- **Loading Skeleton State** (`loading`):
+  - Screen-reader accessible skeleton of identical height (`min-h-[220px]`, `aria-busy="true"`).
+- **Error State** (`error`):
+  - Accessible error card with `onRetry` callback button to re-hydrate state.
+- **Locked State** (`locked`):
+  - Progression awaiting review with contextual explanation and link to review route if available.
+
+### WorldHeader Pattern
+A slim, unified journey header replacing legacy separate panels:
+- Features Gate emblem, Arcana badge, Gate index (`Arcana · Gate N`), and Gate title (`h3`).
+- Includes a collapsible `"About this Gate"` disclosure for exploring Gate lore and philosophical background.
+
 ---
 
-# 32. DASHBOARD SUPPORTING METRICS
+# 32. DASHBOARD SUPPORTING METRICS & PROGRESS STRIP PATTERN
 
 Secondary information may include:
 
@@ -716,6 +743,22 @@ Secondary information may include:
 - Gate progress.
 
 These should remain subordinate to the daily action.
+
+### ProgressStrip Pattern
+A dedicated, accessible progress section (`<section class="progress-strip" aria-label="Progress summary">`) placed beneath the Today Card, strictly decoupled from reward calculations:
+- **Character Level & XP Meter**:
+  - Displays `Character Lv {level}` and `{xpIntoLevel} / {xpForLevel} XP`.
+  - Accessible progressbar (`role="progressbar"`, `aria-valuenow`, `aria-valuemin="0"`, `aria-valuemax`).
+  - Fill gradient: Mystic to Cosmic (`.progress-xp-fill`).
+- **Gate Mastery Meter**:
+  - Strictly separated from character XP.
+  - Displays percentage completion (`0%` to `100%`) for the active Gate.
+  - Fill gradient: Atmosphere accent to World Gold (`.progress-mastery-fill`).
+- **Quiet Streak Indicator**:
+  - Displays current streak quietly as a standalone count without countdowns, loss language, or guilt framing.
+- **Animated Transition**:
+  - When returning from a completed quest, meters animate smoothly from last displayed values to current values via CSS transitions.
+  - Automatically bypassed under `prefers-reduced-motion: reduce`.
 
 ---
 
@@ -800,6 +843,16 @@ Visual qualities:
 - illumination.
 
 Mystic, Cosmic, and Spirit accents should become more prominent.
+
+### Arcana Atmosphere Custom Properties (Living Dashboard)
+The living dashboard container (`.arcana-atmosphere.arcana-${arcanaId}`) establishes dynamic CSS custom properties derived from existing palette tokens:
+- `--atmosphere-accent`: Primary Arcana accent (`--color-ember` for Beast, `--color-ancient` for Human, `--color-cosmic` for Sage).
+- `--atmosphere-surface`: Subtle surface tinting mixed with `--color-obsidian`.
+- `--atmosphere-glow`: Radial glow tint (14% alpha).
+- `--atmosphere-tint`: Subtle section background tint (8% alpha).
+- `.arcana-ambient-backdrop`: Subtle decorative background glow (12s ease-in-out cycle), pointer-events none, aria-hidden.
+- `.arcana-atmosphere.atmosphere-shift`: Brief 400ms brightness boost (`filter: brightness(1.15)`) on quest completion.
+- `@media (prefers-reduced-motion: reduce)`: Ambient animations and atmosphere shifts are completely disabled (`animation: none !important; filter: none !important; transition: none !important;`).
 
 ---
 

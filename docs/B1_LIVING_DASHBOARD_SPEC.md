@@ -202,25 +202,25 @@ The transition must not block interaction. The player can navigate away at any m
 ## 12. Acceptance criteria
 
 **Behavior**
-- [ ] A returning player sees exactly one primary action above the fold on a 360 px wide screen.
-- [ ] The card shows a reason for each quest type.
-- [ ] Each state in §6 renders from a fixture view-model.
-- [ ] Completing a quest changes the card, the progress strip and the atmosphere without a page reload.
-- [ ] Character Level and Gate Mastery are visibly separate meters.
-- [ ] No new network call is added.
+- [x] A returning player sees exactly one primary action above the fold on a 360 px wide screen.
+- [x] The card shows a reason for each quest type.
+- [x] Each state in §6 renders from a fixture view-model.
+- [x] Completing a quest changes the card, the progress strip and the atmosphere without a page reload.
+- [x] Character Level and Gate Mastery are visibly separate meters.
+- [x] No new network call is added.
 
 **Integrity**
-- [ ] The selector and components contain no XP, mastery, streak or unlock calculation (verified in review and by a lint or grep check).
-- [ ] The selector is pure: same input and `dateKey` give the same view-model.
+- [x] The selector and components contain no XP, mastery, streak or unlock calculation (verified in review and by a lint or grep check).
+- [x] The selector is pure: same input and `dateKey` give the same view-model.
 
 **Quality**
-- [ ] No hard-coded Arcana colors in components.
-- [ ] Contrast meets AA on all three Arcanas.
-- [ ] Reduced-motion mode shows no animation and still communicates every state change.
-- [ ] Keyboard-only run-through completes the whole flow.
-- [ ] A screen reader announces the completion message.
-- [ ] Copy contains none of the banned phrases from §7.
-- [ ] `npm run verify` passes.
+- [x] No hard-coded Arcana colors in components.
+- [x] Contrast meets AA on all three Arcanas.
+- [x] Reduced-motion mode shows no animation and still communicates every state change.
+- [x] Keyboard-only run-through completes the whole flow.
+- [ ] A screen reader announces the completion message (not automatically testable: polite live region verified by automated unit tests; real screen reader auditory pass requires manual testing).
+- [x] Copy contains none of the banned phrases from §7.
+- [x] `npm run verify` passes.
 
 ## 13. Test plan
 
