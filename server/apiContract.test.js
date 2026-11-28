@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { createApp } from './index.js'
+import { registerUser, issueToken } from './auth.js'
+import { openDb } from './db.js'
 
 function startTestServer(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mythic-api-contract-'))
@@ -128,5 +130,84 @@ test('PROOF[P-API-06] GET /api/semantic/status never exposes API key or player t
     }
   } finally {
     await srv.close()
+  }
+})
+
+test('PROOF[P-API-07] POST /api/semantic-advisory requires bearer auth and enforces per-account daily cap', async () => {
+  const db = openDb(':memory:')
+  const registered = registerUser(db, 'advisoryuser', 'strongpassword123', 'advisory@example.com')
+  assert.ok(registered.userId, `User registration failed: ${JSON.stringify(registered)}`)
+  const token = issueToken(db, registered.userId, 86400)
+
+  const mockProvider = {
+    name: 'gemini',
+    model: 'gemini-test',
+    async interpret() {
+      return {
+        schemaVersion: 'semantic-output-v1',
+        action: {
+          status: 'COMPLETED',
+          evidence: [{ field: 'action', quote: 'I listened carefully before responding to the person.' }],
+        },
+        requirements: [],
+      }
+    },
+  }
+
+  const srv = await startTestServer({
+    db,
+    semanticProvider: mockProvider,
+    semanticDailyUserCap: 1, // Cap at 1 request for testing
+  })
+
+  const payload = {
+    gateId: 'beast-02',
+    stageId: 'beast-02-day-4',
+    fields: {
+      action: 'I listened carefully before responding to the person.',
+    },
+  }
+
+  try {
+    // 1. Negative control: Anonymous request gets 401
+    const anonRes = await fetch(`${srv.base}/api/semantic-advisory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    assert.equal(anonRes.status, 401)
+    const anonBody = await anonRes.json()
+    assert.equal(anonBody.error.code, 'SEMANTIC_SESSION_EXPIRED')
+
+    // 2. Authenticated request within cap succeeds (1st request)
+    const authedRes = await fetch(`${srv.base}/api/semantic-advisory`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    })
+    assert.equal(authedRes.status, 200)
+    const authedBody = await authedRes.json()
+    assert.equal(authedBody.advisory, true)
+    assert.equal(authedBody.onTopic, true)
+
+    // 3. Second request exceeds cap (dailyUserCap = 1) -> 429 with Retry-After header
+    const cappedRes = await fetch(`${srv.base}/api/semantic-advisory`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    })
+    assert.equal(cappedRes.status, 429)
+    assert.equal(cappedRes.headers.get('retry-after'), '3600')
+    const cappedBody = await cappedRes.json()
+    assert.equal(cappedBody.error.code, 'SEMANTIC_RATE_LIMITED')
+  } finally {
+    await srv.close()
+    try { db.close() } catch {}
   }
 })

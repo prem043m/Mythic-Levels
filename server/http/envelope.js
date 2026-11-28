@@ -13,13 +13,16 @@ export const neutralErrorMessage = (code) => ({
 
 export function send(res, status, body) {
   const requestId = res._requestId || crypto.randomUUID()
+  const existingRetryAfter = res.getHeader?.('retry-after')
   const headers = {
     'content-type': 'application/json',
     'cache-control': 'no-store',
     'x-request-id': requestId,
   }
 
-  if (status === 429 && !headers['retry-after'] && !res.getHeader?.('retry-after')) {
+  if (existingRetryAfter) {
+    headers['retry-after'] = String(existingRetryAfter)
+  } else if (status === 429) {
     headers['retry-after'] = '60'
   }
 
