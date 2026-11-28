@@ -10,6 +10,7 @@ import * as tpl from './emailTemplates.js'
 import { search } from './coach/retriever.js'
 import { getProvider } from './coach/provider.js'
 import { handleAuthRoute } from './modules/auth/routes.js'
+import { handleSaveRoute } from './modules/save/routes.js'
 import { asClock, systemClock } from './platform/clock.js'
 import { validateLoadedState } from '@/services/progression/engine'
 import { EVIDENCE_TYPES } from '@/data/requirements/schemaV1'
@@ -844,34 +845,17 @@ export function createApp({
 
       const user = userFromAuth(db, req.headers.authorization, commitmentClock)
       if (!user) return send(res, 401, { error: 'unauthorized' })
-      if (route === 'GET /api/save') {
-        const row = db.prepare('select state, updated_at, revision, device_id from saves where user_id=?').get(user.userId)
-        return send(res, 200, row ? { state: JSON.parse(row.state), updatedAt: row.updated_at, revision: row.revision, deviceId: row.device_id } : { state: null, revision: 0 })
-      }
-      if (route === 'PUT /api/save') {
-        // Optimistic concurrency: a write is accepted only if the client saw the latest revision.
-        // A stale device can therefore never silently overwrite newer progress; it must choose explicitly (force).
-        const { state, baseRevision, force, deviceId } = await readJson(req)
-        if (!validateLoadedState(state)) return send(res, 400, { error: 'invalid-state' })
-        if (!force && !Number.isInteger(baseRevision)) return send(res, 400, { error: 'base-revision-required' })
-        const at = new Date().toISOString()
-        const dev = typeof deviceId === 'string' ? deviceId.slice(0, 64) : null
-        const row = db.prepare('select revision, updated_at, device_id from saves where user_id=?').get(user.userId)
-        let changed
-        if (!row) {
-          changed = db.prepare('insert into saves(user_id,state,updated_at,revision,device_id) values(?,?,?,1,?) on conflict(user_id) do nothing').run(user.userId, JSON.stringify(state), at, dev).changes
-        } else if (force) {
-          changed = db.prepare('update saves set state=?, updated_at=?, revision=revision+1, device_id=? where user_id=?').run(JSON.stringify(state), at, dev, user.userId).changes
-        } else {
-          changed = db.prepare('update saves set state=?, updated_at=?, revision=revision+1, device_id=? where user_id=? and revision=?').run(JSON.stringify(state), at, dev, user.userId, baseRevision).changes
-        }
-        if (!changed) {
-          const cur = db.prepare('select revision, updated_at, device_id from saves where user_id=?').get(user.userId)
-          return send(res, 409, { error: 'conflict', serverRevision: cur.revision, updatedAt: cur.updated_at, deviceId: cur.device_id })
-        }
-        const cur = db.prepare('select revision from saves where user_id=?').get(user.userId)
-        return send(res, 200, { ok: true, updatedAt: at, revision: cur.revision })
-      }
+      const saveHandled = await handleSaveRoute({
+        req,
+        res,
+        route,
+        user,
+        db,
+        clock: commitmentClock,
+        readJson,
+        send,
+      })
+      if (saveHandled !== false) return
       if (route === 'POST /api/coach') {
         if (!user.verifiedAt) return send(res, 403, { error: 'email-not-verified' })
         const { question, gateId } = await readJson(req)
