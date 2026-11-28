@@ -12,7 +12,8 @@ import { handleSaveRoute } from './modules/save/routes.js'
 import { handleCommitmentRoute } from './modules/commitments/routes.js'
 import { handleSemanticRoute } from './modules/semantic/routes.js'
 import { handleCoachRoute } from './modules/coach/routes.js'
-import { handleDevConsoleRoute } from './devconsole/routes.js'
+import { handleDevConsoleRoute, isDevConsoleEnabled } from './devconsole/routes.js'
+import { getDevDb } from './devconsole/devDb.js'
 import { send } from './http/envelope.js'
 import { asClock, systemClock } from './platform/clock.js'
 import { createGeminiSemanticProvider } from './geminiSemanticProvider.js'
@@ -338,6 +339,19 @@ export function createApp({
         if (devHandled !== false) return
       }
 
+      let activeDb = db
+      if (req.headers.authorization && isDevConsoleEnabled(semanticLabEnv)) {
+        try {
+          const devDb = getDevDb(semanticLabEnv.DEV_DB_PATH || ':memory:')
+          const devUser = userFromAuth(devDb, req.headers.authorization, commitmentClock)
+          if (devUser) {
+            activeDb = devDb
+          }
+        } catch {
+          // ignore devDb lookup errors
+        }
+      }
+
       if (route === 'GET /' || route === 'GET /api') return send(res, 200, API_INDEX)
       if (!url.pathname.startsWith('/api/')) return serveStatic(staticDir, url.pathname, res)
       if (route === 'GET /api/health') return send(res, 200, { ok: true })
@@ -346,7 +360,7 @@ export function createApp({
           req,
           res,
           url,
-          db,
+          db: activeDb,
           clock: commitmentClock,
           semanticLabEnv,
           semanticLabEnabled,
@@ -365,7 +379,7 @@ export function createApp({
           req,
           res,
           url,
-          db,
+          db: activeDb,
           clock: commitmentClock,
           commitmentRateLimit,
           readJson,
@@ -377,7 +391,7 @@ export function createApp({
         req,
         res,
         route,
-        db,
+        db: activeDb,
         clock: commitmentClock,
         sessionTtlSeconds,
         otpVerifierSecret,
@@ -389,14 +403,14 @@ export function createApp({
       })
       if (authHandled !== false) return
 
-      const user = userFromAuth(db, req.headers.authorization, commitmentClock)
+      const user = userFromAuth(activeDb, req.headers.authorization, commitmentClock)
       if (!user) return send(res, 401, { error: 'unauthorized' })
       const saveHandled = await handleSaveRoute({
         req,
         res,
         route,
         user,
-        db,
+        db: activeDb,
         clock: commitmentClock,
         readJson,
         send,
