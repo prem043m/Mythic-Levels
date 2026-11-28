@@ -7,7 +7,7 @@ const LABEL = { specificity: 'Specific moment', relevance: 'On theme', awareness
 export default function RubricLive({ text, gate, phase, others = [] }) {
   const key = others.join('|')
   const ev = useMemo(() => evaluateReflection(text, { gate, phase, others }), [text, gate, phase, key]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (ev.status === 'none') return <p className="text-xs text-muted">Write about one real moment: what happened, what triggered it, what you did, and what you learned. Acceptance checks theme relevance and at least 2 of the stage’s key criteria (specificity, awareness, learning).</p>
+  if (ev.status === 'none') return <p className="text-xs text-muted">Write about one real moment: what happened, what triggered it, what you did, and what you learned. Acceptance checks for Gate keywords and at least 2 of the stage’s key structure cues (specificity, awareness, learning) — not whether your account is true or its deeper meaning.</p>
   return (
     <div>
       <ul className="flex flex-wrap gap-2 text-xs" aria-label="Reflection checklist">

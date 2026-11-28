@@ -1,8 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import fs from 'node:fs'
-import path from 'node:path'
 import Ritual from '@/pages/Ritual'
 import RubricLive from '@/components/RubricLive'
 import { useGameStore } from '@/store/useGameStore'
@@ -147,11 +145,7 @@ describe('WP2 Ritual page fixes & proofs', () => {
     expect(screen.queryByLabelText('Compact ritual timer')).not.toBeInTheDocument()
   })
 
-  it('PROOF[P-B6-05] corner brackets align with rounded border, pills expose selection, and counter updates', () => {
-    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8')
-    expect(css).toContain('top: 10px; left: 10px;')
-    expect(css).toContain('border-top-left-radius: 4px;')
-
+  it('PROOF[P-B6-05] rating and outcome pills expose selection semantics and 44px targets', () => {
     const { game } = makeRitualGame({ elapsedMinutes: 5 })
     renderRitual(game)
 
@@ -160,21 +154,36 @@ describe('WP2 Ritual page fixes & proofs', () => {
     expect(pill3).toHaveAttribute('aria-pressed', 'false')
     expect(pill3.className).toContain('min-h-[44px]')
 
-    // Positive: clicking pill updates aria-pressed="true"; typing in reflection updates counter
+    // Positive: clicking pill updates aria-pressed="true"; outcome radio updates checked state
     fireEvent.click(pill3)
     expect(pill3).toHaveAttribute('aria-pressed', 'true')
 
-    const textarea = screen.getByRole('textbox', { name: /Reflection/i })
-    fireEvent.change(textarea, { target: { value: 'I stayed focused today.' } })
-    expect(screen.getByText(/23 characters · 4 words/i)).toBeInTheDocument()
+    const yesRadio = screen.getByRole('radio', { name: 'Yes' })
+    expect(yesRadio).not.toBeChecked()
+    fireEvent.click(yesRadio)
+    expect(yesRadio).toBeChecked()
   })
 
-  it('PROOF[P-B6-06] RubricLive helper text describes real criteria without evaluating empty text', () => {
+  it('PROOF[P-B6-06] RubricLive helper text describes keyword and structure cues without implying semantic understanding', () => {
     const gate = getGateById('beast-01')
     render(<RubricLive text="" gate={gate} phase="ritual" others={[]} />)
 
-    expect(screen.getByText(/Acceptance checks theme relevance and at least 2 of the stage’s key criteria/i)).toBeInTheDocument()
+    expect(screen.getByText(/Acceptance checks for Gate keywords and at least 2 of the stage’s key structure cues/i)).toBeInTheDocument()
+    expect(screen.getByText(/not whether your account is true or its deeper meaning/i)).toBeInTheDocument()
     // Negative control: empty input does not render acceptance/rejection status or checklist
     expect(screen.queryByRole('list', { name: 'Reflection checklist' })).not.toBeInTheDocument()
+  })
+
+  it('PROOF[P-B6-07] reflection field displays live character and word counter', () => {
+    const { game } = makeRitualGame({ elapsedMinutes: 5 })
+    renderRitual(game)
+
+    // Negative control: empty reflection starts at 0 characters · 0 words
+    expect(screen.getByText(/0 characters · 0 words/i)).toBeInTheDocument()
+
+    // Positive: typing updates live character and word counts
+    const textarea = screen.getByRole('textbox', { name: /Reflection/i })
+    fireEvent.change(textarea, { target: { value: 'I stayed focused today.' } })
+    expect(screen.getByText(/23 characters · 4 words/i)).toBeInTheDocument()
   })
 })

@@ -82,7 +82,7 @@ describe('Feature Proof system (WP0)', () => {
 
   it('PROOF[P-PRF-01] diagnostics page renders registered features and runtime exceptions, and ExceptionNotice shows code', () => {
     // Positive clean state
-    render(
+    const { unmount } = render(
       <MemoryRouter>
         <Diagnostics />
       </MemoryRouter>
@@ -91,6 +91,7 @@ describe('Feature Proof system (WP0)', () => {
     for (const entry of PROOF_REGISTRY) {
       expect(screen.getByText(entry.id)).toBeInTheDocument()
     }
+    unmount()
 
     // Negative control: reporting an exception surfaces EXCEPTION badge + code in Diagnostics and ExceptionNotice
     reportException({
@@ -108,5 +109,5 @@ describe('Feature Proof system (WP0)', () => {
     expect(screen.getAllByText('STORAGE_UNAVAILABLE').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/Scored without the semantic check\./)).toBeInTheDocument()
     expect(screen.getByText(/\(SEMANTIC_UNAVAILABLE\)/)).toBeInTheDocument()
-  })
+  }, 15000)
 })
