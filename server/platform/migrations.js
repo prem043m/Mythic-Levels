@@ -1,0 +1,195 @@
+import { asClock } from './clock.js'
+
+export function runMigrations(db, { clock = () => new Date(), sessionTtlSeconds } = {}) {
+  const clk = asClock(clock)
+  db.exec('pragma foreign_keys = on')
+  db.exec(`
+    create table if not exists schema_migrations(
+      version integer primary key,
+      name text not null,
+      applied_at text not null
+    );
+  `)
+
+  const migrations = [
+    { version: 1, name: '001_baseline', run: migrate001Baseline },
+    { version: 2, name: '002_usage_counters', run: migrate002UsageCounters },
+  ]
+
+  const appliedRows = db.prepare('select version from schema_migrations').all()
+  const appliedSet = new Set(appliedRows.map((r) => r.version))
+  const pending = migrations.filter((m) => !appliedSet.has(m.version))
+  if (pending.length === 0) return
+
+  for (const m of pending) {
+    db.exec('begin immediate')
+    try {
+      m.run(db, { clock: clk, sessionTtlSeconds })
+      db.prepare('insert into schema_migrations(version, name, applied_at) values(?, ?, ?)').run(
+        m.version,
+        m.name,
+        clk.iso(),
+      )
+      db.exec('commit')
+    } catch (err) {
+      db.exec('rollback')
+      throw err
+    }
+  }
+}
+
+function migrate001Baseline(db, { clock, sessionTtlSeconds = 86400 } = {}) {
+  const clk = asClock(clock)
+  db.exec(`
+    create table if not exists users(id integer primary key, username text unique not null, salt text not null, hash text not null, created_at text not null, email text, email_verified_at text);
+    create table if not exists tokens(hash text primary key, user_id integer not null, created_at text not null, expires_at text not null);
+    create table if not exists saves(user_id integer primary key, state text not null, updated_at text not null, revision integer not null default 1, device_id text);
+    create table if not exists email_tokens(hash text primary key, user_id integer not null, purpose text not null, expires_at text not null);
+    create table if not exists verification_codes(user_id integer primary key, hash text not null, expires_at text not null, attempts integer not null default 0, sent_at text not null, verifier_version integer not null default 1);
+  `)
+
+  // Additive migrations for existing accounts, sessions, saves, and OTP challenges
+  const cols = db.prepare('pragma table_info(users)').all().map((c) => c.name)
+  if (!cols.includes('email')) db.exec('alter table users add column email text')
+  if (!cols.includes('email_verified_at')) db.exec('alter table users add column email_verified_at text')
+  const tokenCols = db.prepare('pragma table_info(tokens)').all().map((c) => c.name)
+  if (!tokenCols.includes('expires_at')) db.exec('alter table tokens add column expires_at text')
+
+  const ttlMs = sessionTtlSeconds * 1000
+  const migrationNow = clk.nowMs()
+  const tokenRows = db.prepare('select hash, created_at from tokens where expires_at is null').all()
+  const updateTokenExpiry = db.prepare('update tokens set expires_at=? where hash=?')
+  const deleteToken = db.prepare('delete from tokens where hash=?')
+  for (const row of tokenRows) {
+    const createdAt = Date.parse(row.created_at)
+    if (!Number.isFinite(createdAt)) {
+      deleteToken.run(row.hash)
+      continue
+    }
+    const expiresAt = Math.min(createdAt + ttlMs, migrationNow + ttlMs)
+    if (!Number.isFinite(expiresAt) || expiresAt > 8.64e15 || expiresAt < -8.64e15) {
+      deleteToken.run(row.hash)
+      continue
+    }
+    updateTokenExpiry.run(new Date(expiresAt).toISOString(), row.hash)
+  }
+
+  const verificationCols = db.prepare('pragma table_info(verification_codes)').all().map((c) => c.name)
+  if (!verificationCols.includes('verifier_version')) db.exec('alter table verification_codes add column verifier_version integer')
+  db.prepare('delete from verification_codes where verifier_version is null').run()
+
+  const saveCols = db.prepare('pragma table_info(saves)').all().map((c) => c.name)
+  if (!saveCols.includes('revision')) db.exec('alter table saves add column revision integer not null default 1')
+  if (!saveCols.includes('device_id')) db.exec('alter table saves add column device_id text')
+  db.exec('create unique index if not exists users_email on users(email)')
+
+  // Commitment schema
+  db.exec(`
+    create table if not exists commitments(
+      id text primary key,
+      user_id integer not null references users(id),
+      gate_id text not null,
+      quest_id text not null,
+      accepted_at text not null,
+      deadline_at text not null,
+      time_zone text not null,
+      status text not null check(status in ('ACTIVE','COMPLETED_ON_TIME','COMPLETED_LATE','MISSED','ABANDONED','EXCUSED')),
+      completed_at text,
+      recovery_for_id text,
+      extension_used integer not null default 0 check(extension_used in (0,1)),
+      created_at text not null,
+      updated_at text not null,
+      check(deadline_at > accepted_at),
+      check(
+        (status in ('COMPLETED_ON_TIME','COMPLETED_LATE') and completed_at is not null)
+        or (status not in ('COMPLETED_ON_TIME','COMPLETED_LATE') and completed_at is null)
+      ),
+      unique(id, user_id),
+      foreign key(recovery_for_id, user_id) references commitments(id, user_id)
+    );
+    create unique index if not exists commitments_one_active_per_user
+      on commitments(user_id) where status='ACTIVE';
+    create index if not exists commitments_user_history
+      on commitments(user_id, accepted_at desc);
+    create trigger if not exists commitments_completion_time_insert
+      before insert on commitments
+      when
+        (new.status='COMPLETED_ON_TIME' and (
+          julianday(new.completed_at) is null
+          or julianday(new.deadline_at) is null
+          or julianday(new.completed_at)>julianday(new.deadline_at)
+        ))
+        or
+        (new.status='COMPLETED_LATE' and (
+          julianday(new.completed_at) is null
+          or julianday(new.deadline_at) is null
+          or julianday(new.completed_at)<=julianday(new.deadline_at)
+        ))
+      begin select raise(abort, 'completion time does not match commitment status'); end;
+    create trigger if not exists commitments_completion_time_update
+      before update on commitments
+      when
+        (new.status='COMPLETED_ON_TIME' and (
+          julianday(new.completed_at) is null
+          or julianday(new.deadline_at) is null
+          or julianday(new.completed_at)>julianday(new.deadline_at)
+        ))
+        or
+        (new.status='COMPLETED_LATE' and (
+          julianday(new.completed_at) is null
+          or julianday(new.deadline_at) is null
+          or julianday(new.completed_at)<=julianday(new.deadline_at)
+        ))
+      begin select raise(abort, 'completion time does not match commitment status'); end;
+
+    create table if not exists commitment_requests(
+      user_id integer not null references users(id),
+      idempotency_key text not null check(length(idempotency_key) between 1 and 128),
+      operation text not null,
+      request_hash text not null check(length(request_hash)=64),
+      response_json text not null check(length(response_json)<=4096),
+      commitment_id text,
+      created_at text not null,
+      primary key(user_id, idempotency_key),
+      foreign key(commitment_id, user_id) references commitments(id, user_id)
+    );
+
+    create table if not exists commitment_events(
+      id text primary key,
+      commitment_id text not null,
+      user_id integer not null references users(id),
+      event_type text not null check(event_type in (
+        'ACCEPTED','EXTENDED','COMPLETED_ON_TIME','COMPLETED_LATE',
+        'MISSED','LATE_REPORT_RECEIVED','ABANDONED','RECOVERY_ACCEPTED'
+      )),
+      recorded_at text not null,
+      idempotency_key text,
+      metadata_json text not null check(length(metadata_json)<=2048),
+      unique(user_id, idempotency_key),
+      foreign key(commitment_id, user_id) references commitments(id, user_id)
+    );
+    create index if not exists commitment_events_history
+      on commitment_events(commitment_id, recorded_at);
+    create trigger if not exists commitment_events_no_update
+      before update on commitment_events
+      begin select raise(abort, 'commitment events are append-only'); end;
+    create trigger if not exists commitment_events_no_delete
+      before delete on commitment_events
+      begin select raise(abort, 'commitment events are append-only'); end;
+  `)
+}
+
+function migrate002UsageCounters(db) {
+  db.exec(`
+    create table if not exists usage_counters(
+      user_id integer not null references users(id),
+      action text not null,
+      period text not null,
+      count integer not null default 0,
+      updated_at text not null,
+      primary key(user_id, action, period)
+    );
+    create index if not exists usage_counters_lookup
+      on usage_counters(user_id, action, period);
+  `)
+}

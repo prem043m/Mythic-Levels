@@ -9,6 +9,8 @@ import { createEmailProvider, assertEmailConfig, EmailDeliveryError } from './em
 import * as tpl from './emailTemplates.js'
 import { search } from './coach/retriever.js'
 import { getProvider } from './coach/provider.js'
+import { handleAuthRoute } from './modules/auth/routes.js'
+import { asClock, systemClock } from './platform/clock.js'
 import { validateLoadedState } from '@/services/progression/engine'
 import { EVIDENCE_TYPES } from '@/data/requirements/schemaV1'
 import { createSemanticInput, isTrustedSemanticInput, normalizeSemanticOutput } from '@/services/evaluation/semanticContract'
@@ -824,81 +826,24 @@ export function createApp({
         return await handleCommitmentApi(req, res, url)
       }
 
-      const publicAuth = ['POST /api/auth/register', 'POST /api/auth/login', 'POST /api/auth/verify', 'POST /api/auth/forgot', 'POST /api/auth/reset']
-      if (publicAuth.includes(route)) {
-        if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'too-many-attempts' })
-        const body = await readJson(req)
-        if (route.endsWith('/register') || route.endsWith('/login')) {
-          const r = route.endsWith('/register') ? registerUser(db, body.username, body.password, body.email) : verifyUser(db, body.username, body.password)
-          if (r.error) return send(res, STATUS[r.error] || 400, { error: r.error })
-          if (route.endsWith('/register')) {
-            let emailDelivery
-            try { emailDelivery = await sendVerification(r) } catch (error) {
-              allowVerificationRetry(db, r.userId)
-              const category = error instanceof EmailDeliveryError ? error.category : 'unknown'
-              return send(res, 503, { error: 'email-delivery-failed', category })
-            }
-            return send(res, 200, { token: issueToken(db, r.userId, sessionTtlSeconds), ...me(r), emailDelivery: deliveryInfo(emailDelivery) })
-          }
-          return send(res, 200, { token: issueToken(db, r.userId, sessionTtlSeconds), ...me(r) })
-        }
-        if (route.endsWith('/forgot')) { // same response whether or not the account exists
-          const u = findByEmail(db, body.email)
-          if (u) {
-            try { await mail(u.email, tpl.resetEmail({ name: u.username, link: link('reset', createEmailToken(db, u.userId, 'reset', 3600e3)) })) } catch { /* preserve non-enumeration */ }
-          }
-          return send(res, 200, { ok: true })
-        }
-        if (route.endsWith('/verify')) {
-          const uid = consumeVerificationLink(db, body.token)
-          if (!uid) return send(res, 400, { error: 'invalid-or-expired' })
-          return send(res, 200, { ok: true, verified: true })
-        }
-        if (!validPassword(body.password)) return send(res, 400, { error: 'weak-password' })
-        const uid = consumeEmailToken(db, body.token, 'reset')
-        if (!uid) return send(res, 400, { error: 'invalid-or-expired' })
-        setPassword(db, uid, body.password)
-        markVerified(db, uid) // clicking the emailed link proves ownership
-        const u = getUser(db, uid)
-        if (u?.email) { try { await mail(u.email, tpl.passwordChangedEmail({ name: u.username })) } catch { /* password reset already succeeded */ } }
-        return send(res, 200, { ok: true })
-      }
+      const authHandled = await handleAuthRoute({
+        req,
+        res,
+        route,
+        db,
+        clock: commitmentClock,
+        sessionTtlSeconds,
+        otpVerifierSecret,
+        appUrl,
+        delivery,
+        limited,
+        readJson,
+        send,
+      })
+      if (authHandled !== false) return
 
-      const user = userFromAuth(db, req.headers.authorization)
+      const user = userFromAuth(db, req.headers.authorization, commitmentClock)
       if (!user) return send(res, 401, { error: 'unauthorized' })
-
-      if (route === 'POST /api/auth/logout') { revoke(db, req.headers.authorization); return send(res, 200, { ok: true }) }
-      if (route === 'GET /api/me') return send(res, 200, me(user))
-      if (route === 'POST /api/auth/verify-otp') {
-        if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'too-many-attempts' })
-        const result = consumeVerificationCode(db, user.userId, (await readJson(req)).code, otpVerifierSecret)
-        if (!result.ok) return send(res, result.error === 'too-many-attempts' ? 429 : 400, { error: result.error })
-        return send(res, 200, { ok: true, verified: true })
-      }
-      if (route === 'POST /api/auth/resend') {
-        if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'too-many-attempts' })
-        if (!user.email) return send(res, 400, { error: 'bad-email' })
-        if (user.verifiedAt) return send(res, 200, { ok: true, alreadyVerified: true })
-        if (!verificationResendAllowed(db, user.userId)) return send(res, 429, { error: 'resend-cooldown' })
-        let emailDelivery
-        try { emailDelivery = await sendVerification(user) } catch (error) {
-          allowVerificationRetry(db, user.userId)
-          const category = error instanceof EmailDeliveryError ? error.category : 'unknown'
-          return send(res, 503, { error: 'email-delivery-failed', category })
-        }
-        return send(res, 200, { ok: true, emailDelivery: deliveryInfo(emailDelivery) })
-      }
-      if (route === 'POST /api/auth/email') {
-        if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'too-many-attempts' })
-        const r = setEmail(db, user.userId, (await readJson(req)).email)
-        if (r.error) return send(res, STATUS[r.error] || 400, { error: r.error })
-        try { await sendVerification({ ...user, email: r.email }) } catch (error) {
-          allowVerificationRetry(db, user.userId)
-          const category = error instanceof EmailDeliveryError ? error.category : 'unknown'
-          return send(res, 503, { error: 'email-delivery-failed', category })
-        }
-        return send(res, 200, { ok: true, email: r.email, verified: false })
-      }
       if (route === 'GET /api/save') {
         const row = db.prepare('select state, updated_at, revision, device_id from saves where user_id=?').get(user.userId)
         return send(res, 200, row ? { state: JSON.parse(row.state), updatedAt: row.updated_at, revision: row.revision, deviceId: row.device_id } : { state: null, revision: 0 })
