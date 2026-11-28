@@ -6,6 +6,7 @@ export function getDevDb(devDbPath = process.env.DEV_DB_PATH || ':memory:') {
   if (devDbInstance) return devDbInstance
   devDbInstance = openDb(devDbPath)
   initDevTables(devDbInstance)
+  cleanLeftoverScenarioAccounts(devDbInstance)
   return devDbInstance
 }
 
@@ -24,9 +25,52 @@ export function closeDevDb() {
   }
 }
 
+export function cleanupUser(db, userId) {
+  if (!userId) return
+  try {
+    db.prepare('delete from dev_sessions where user_id=?').run(userId)
+    db.prepare('delete from tokens where user_id=?').run(userId)
+    db.prepare('delete from commitment_events where user_id=?').run(userId)
+    db.prepare('delete from commitments where user_id=?').run(userId)
+    db.prepare('delete from usage_counters where user_id=?').run(userId)
+    db.prepare('delete from saves where user_id=?').run(userId)
+    db.prepare('delete from email_tokens where user_id=?').run(userId)
+    db.prepare('delete from verification_codes where user_id=?').run(userId)
+    db.prepare('delete from users where id=?').run(userId)
+  } catch {
+    // Ignore cleanup errors on teardown
+  }
+}
+
+export function cleanLeftoverScenarioAccounts(db) {
+  try {
+    const scenarioUsers = db.prepare(`
+      select id from users 
+      where username like 'devuser_%' 
+         or username like 'neg_%' 
+         or username like 'comm_%' 
+         or username like 'scenario_%'
+         or username like 'test_%'
+         or (email like '%@dev.local' and id not in (select user_id from dev_sessions))
+    `).all()
+
+    for (const u of scenarioUsers) {
+      cleanupUser(db, u.id)
+    }
+  } catch {
+    // Table might not exist yet or empty
+  }
+}
+
 function initDevTables(db) {
   db.exec(`
-    create table if nde not exists dev_manual_checklist (
+    create table if not exists dev_sessions (
+      user_id integer primary key,
+      created_at text not null,
+      token_plain text
+    );
+
+    create table if not exists dev_manual_checklist (
       id text primary key,
       category text not null,
       title text not null,
@@ -35,7 +79,7 @@ function initDevTables(db) {
       checked_at text,
       notes text
     );
-  `.replace('nde', ''))
+  `)
 
   const count = db.prepare('select count(*) as count from dev_manual_checklist').get().count
   if (count === 0) {

@@ -1,5 +1,5 @@
 import { renderConsoleHtml } from './ui.js'
-import { getDevDb } from './devDb.js'
+import { getDevDb, cleanupUser } from './devDb.js'
 import { runScenario } from './scenarios.js'
 import { registerUser, issueToken, markVerified } from '../auth.js'
 
@@ -70,17 +70,52 @@ export async function handleDevConsoleRoute({
     })
   }
 
-  // Console Sessions List
+  // Delete single session: DELETE /__dev/api/sessions/:id
+  const deleteSessionMatch = url.pathname.match(/^\/__dev\/api\/sessions\/(\d+)$/)
+  if (deleteSessionMatch && req.method === 'DELETE') {
+    const userId = Number(deleteSessionMatch[1])
+    cleanupUser(db, userId)
+    return send(res, 200, { ok: true, deletedUserId: userId })
+  }
+
+  // Delete all sessions: DELETE /__dev/api/sessions
+  if (url.pathname === '/__dev/api/sessions' && req.method === 'DELETE') {
+    const rows = db.prepare('select user_id from dev_sessions').all()
+    for (const r of rows) {
+      cleanupUser(db, r.user_id)
+    }
+    return send(res, 200, { ok: true, count: rows.length })
+  }
+
+  // Console Sessions List / Create
   if (url.pathname === '/__dev/api/sessions') {
     if (req.method === 'GET') {
-      const rows = db.prepare('select u.id, u.username, u.email, t.hash as token_prefix from users u left join tokens t on t.user_id = u.id order by u.id desc limit 10').all()
+      const now = Date.now()
+      const rows = db.prepare(`
+        select u.id, u.username, u.email, u.verified_at, ds.created_at, ds.token_plain,
+               t.expires_at
+        from dev_sessions ds
+        join users u on u.id = ds.user_id
+        left join tokens t on t.user_id = u.id
+        order by ds.created_at desc
+      `).all()
+
       return send(res, 200, {
-        sessions: rows.map((r) => ({
-          userId: r.id,
-          username: r.username,
-          email: r.email,
-          token: r.token_prefix ? `dev_session_token_${r.id}` : '',
-        })),
+        sessions: rows.map((r) => {
+          let tokenStatus = 'none'
+          if (r.expires_at) {
+            tokenStatus = Date.parse(r.expires_at) > now ? 'valid' : 'expired'
+          }
+          return {
+            userId: r.id,
+            username: r.username,
+            email: r.email,
+            createdAt: r.created_at,
+            verified: Boolean(r.verified_at),
+            tokenStatus,
+            token: r.token_plain || '',
+          }
+        }),
       })
     }
     if (req.method === 'POST') {
@@ -90,10 +125,17 @@ export async function handleDevConsoleRoute({
       const registered = registerUser(db, username, 'password123!', email)
       markVerified(db, registered.userId)
       const token = issueToken(db, registered.userId, 86400)
+      const createdAt = new Date().toISOString()
+      db.prepare('insert into dev_sessions(user_id, created_at, token_plain) values(?, ?, ?)')
+        .run(registered.userId, createdAt, token)
+
       return send(res, 200, {
         userId: registered.userId,
         username,
         email,
+        createdAt,
+        verified: true,
+        tokenStatus: 'valid',
         token,
       })
     }
@@ -102,8 +144,51 @@ export async function handleDevConsoleRoute({
   // Console Scenario Runner
   if (url.pathname === '/__dev/api/run-scenario' && req.method === 'POST') {
     const body = await readJson(req)
-    const result = await runScenario(body.scenarioId, { db, clock })
+    const result = await runScenario(body.scenarioId, { clock })
     return send(res, 200, result)
+  }
+
+  // Console Explorer Send Proxy
+  if (url.pathname === '/__dev/api/explorer/send' && req.method === 'POST') {
+    const body = await readJson(req)
+    const host = req.headers.host || '127.0.0.1:8787'
+    const targetUrl = `http://${host}${body.path}`
+    const started = Date.now()
+    try {
+      const upstreamRes = await fetch(targetUrl, {
+        method: body.method || 'GET',
+        headers: {
+          ...(body.body ? { 'content-type': 'application/json' } : {}),
+          ...(body.headers || {}),
+        },
+        body: body.body ? JSON.stringify(body.body) : undefined,
+      })
+      const latencyMs = Date.now() - started
+      const requestId = upstreamRes.headers.get('x-request-id')
+      const errorCode = upstreamRes.headers.get('x-error-code')
+      let respBody
+      try {
+        respBody = await upstreamRes.json()
+      } catch {
+        respBody = await upstreamRes.text()
+      }
+
+      return send(res, 200, {
+        status: upstreamRes.status,
+        statusText: upstreamRes.statusText,
+        latencyMs,
+        requestId,
+        errorCode,
+        headers: Object.fromEntries(upstreamRes.headers.entries()),
+        body: respBody,
+      })
+    } catch (err) {
+      return send(res, 500, {
+        status: 0,
+        error: 'EXECUTION_FAILED',
+        message: err.message,
+      })
+    }
   }
 
   // Console Manual Checklist

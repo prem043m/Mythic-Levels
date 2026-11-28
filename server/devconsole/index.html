@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mythic Levels · Developer Console v1</title>
+  <title>Mythic Levels · Developer Console v1.1</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     :root {
@@ -11,29 +11,36 @@
       --card: #12141e;
       --card-border: #232738;
       --gold: #d4af37;
-      --gold-dim: #997d25;
       --text: #e6e8f0;
       --muted: #8b92a8;
     }
     body { background-color: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .gold-glow { text-shadow: 0 0 16px rgba(212,175,55,0.3); }
     .card-panel { background-color: var(--card); border: 1px solid var(--card-border); }
+    pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
   </style>
 </head>
 <body class="p-4 md:p-8 min-h-screen">
-  <div class="max-w-6xl mx-auto space-y-6">
-    <!-- Header -->
+  <div class="max-w-7xl mx-auto space-y-6">
+    <!-- Header with persistent session banner on EVERY tab -->
     <header class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-gray-800">
       <div>
         <div class="flex items-center gap-3">
           <span class="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
-          <h1 class="text-xl md:text-2xl font-bold tracking-wider uppercase text-amber-300 gold-glow">Developer Console v1</h1>
+          <h1 class="text-xl md:text-2xl font-bold tracking-wider uppercase text-amber-300 gold-glow">Developer Console v1.1</h1>
         </div>
         <p class="text-xs text-gray-400 mt-1">Isolated Dev Database · Localhost Admin Only · Safe Mode</p>
       </div>
-      <div class="flex items-center gap-2">
+
+      <!-- Global Active Session Banner (visible on every tab) -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div id="global-session-banner" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-900 border border-gray-700 text-xs font-mono">
+          <span class="text-gray-400">Active Session:</span>
+          <span id="active-user-name" class="text-amber-300 font-semibold">None</span>
+          <span class="text-gray-600">·</span>
+          <span id="active-token-status" class="px-1.5 py-0.5 rounded text-[10px] bg-gray-800 text-gray-400">no token</span>
+        </div>
         <span class="text-xs px-2.5 py-1 rounded bg-amber-950 text-amber-200 border border-amber-800 font-mono">DEV_CONSOLE=1</span>
-        <span class="text-xs px-2.5 py-1 rounded bg-blue-950 text-blue-200 border border-blue-800 font-mono">LOCALHOST</span>
       </div>
     </header>
 
@@ -48,14 +55,77 @@
 
     <!-- TAB 1: Endpoint Explorer -->
     <section id="tab-endpoints" class="space-y-4">
-      <div class="card-panel p-6 rounded-xl space-y-4">
-        <div class="flex justify-between items-center">
-          <h2 class="text-lg font-semibold text-gray-200">API Endpoint Explorer</h2>
-          <span class="text-xs text-gray-400" id="token-badge">No session selected</span>
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: Endpoint Selection -->
+        <div class="lg:col-span-5 card-panel p-4 rounded-xl space-y-3">
+          <div class="flex justify-between items-center pb-2 border-b border-gray-800">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-gray-300">Registered Routes</h2>
+            <span class="text-xs text-gray-500" id="route-count">16 routes</span>
+          </div>
+          <div id="endpoint-list" class="space-y-1.5 max-h-[600px] overflow-y-auto pr-1">
+            <p class="text-sm text-gray-500">Loading endpoints from manifest...</p>
+          </div>
         </div>
-        <p class="text-sm text-gray-400">Inspect routes, test live payloads against the isolated dev instance, and copy curl commands.</p>
-        <div id="endpoint-list" class="space-y-3">
-          <p class="text-sm text-gray-500">Loading endpoints from manifest...</p>
+
+        <!-- Right: Execution & Response Panel -->
+        <div class="lg:col-span-7 card-panel p-5 rounded-xl space-y-4">
+          <div class="flex flex-wrap justify-between items-start gap-2 pb-3 border-b border-gray-800">
+            <div>
+              <div class="flex items-center gap-2">
+                <span id="selected-method" class="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-900 text-blue-200">GET</span>
+                <span id="selected-path" class="font-mono text-base font-semibold text-amber-200">/api/health</span>
+                <span id="selected-access" class="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 font-mono">public</span>
+              </div>
+              <p id="selected-desc" class="text-xs text-gray-400 mt-1">Check API availability.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="copyCurl()" class="text-xs px-3 py-1 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono border border-gray-700">Copy curl</button>
+              <button onclick="sendExplorerRequest()" id="btn-send" class="text-xs px-4 py-1.5 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded shadow transition">Send</button>
+            </div>
+          </div>
+
+          <!-- URL Param (:id) Input if needed -->
+          <div id="param-container" class="hidden space-y-1">
+            <label class="text-xs font-mono text-gray-400">:id Path Parameter</label>
+            <input type="text" id="input-param-id" placeholder="1" class="w-full px-3 py-1.5 text-xs bg-gray-900 border border-gray-700 rounded text-amber-200 font-mono">
+          </div>
+
+          <!-- Request Options -->
+          <div class="flex flex-wrap items-center gap-4 text-xs text-gray-400">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" id="chk-auto-idem" checked class="rounded border-gray-700 bg-gray-900 text-amber-500">
+              <span>Auto Idempotency-Key</span>
+            </label>
+            <span class="text-gray-600">|</span>
+            <span id="auth-context-note">Using Active Session Token</span>
+          </div>
+
+          <!-- Body Editor -->
+          <div id="body-editor-container" class="space-y-1">
+            <div class="flex justify-between items-center text-xs text-gray-400">
+              <span>Request JSON Body</span>
+              <button onclick="formatBodyJson()" class="text-[11px] text-amber-400 hover:underline">Format JSON</button>
+            </div>
+            <textarea id="request-body" rows="6" class="w-full p-2.5 text-xs bg-gray-950 border border-gray-800 rounded font-mono text-gray-200 focus:border-amber-500 focus:outline-none"></textarea>
+          </div>
+
+          <!-- Response Section -->
+          <div class="space-y-2 pt-2 border-t border-gray-800">
+            <div class="flex flex-wrap justify-between items-center">
+              <span class="text-xs font-semibold uppercase tracking-wider text-gray-400">Response</span>
+              <div class="flex items-center gap-2" id="resp-meta">
+                <span class="text-xs text-gray-500">Ready</span>
+              </div>
+            </div>
+            <div id="resp-error-envelope" class="hidden p-3 rounded-lg bg-rose-950/60 border border-rose-800/80 text-xs space-y-1">
+              <div class="flex justify-between font-bold text-rose-300">
+                <span id="err-code">ERROR_CODE</span>
+                <span id="err-reqid" class="font-mono font-normal text-rose-400">req-id</span>
+              </div>
+              <p id="err-msg" class="text-rose-200"></p>
+            </div>
+            <pre id="response-viewer" class="p-3 rounded-lg bg-gray-950 border border-gray-900 text-xs font-mono text-gray-300 overflow-x-auto max-h-60">Response will appear here...</pre>
+          </div>
         </div>
       </div>
     </section>
@@ -63,12 +133,17 @@
     <!-- TAB 2: Session Picker -->
     <section id="tab-sessions" class="space-y-4 hidden">
       <div class="card-panel p-6 rounded-xl space-y-4">
-        <div class="flex justify-between items-center">
-          <h2 class="text-lg font-semibold text-gray-200">Dev Session Picker</h2>
-          <button onclick="createTestSession()" class="px-3 py-1.5 text-xs bg-amber-600 hover:bg-amber-500 text-black font-semibold rounded shadow transition">Create Test Account</button>
+        <div class="flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h2 class="text-lg font-semibold text-gray-200">Dev Session Picker</h2>
+            <p class="text-xs text-gray-400">Only displays accounts created via the "Create Test Account" button.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="deleteAllSessions()" class="px-3 py-1.5 text-xs bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-800 rounded font-semibold transition">Delete All</button>
+            <button onclick="createTestSession()" class="px-4 py-1.5 text-xs bg-amber-500 hover:bg-amber-400 text-black font-bold rounded shadow transition">Create Test Account</button>
+          </div>
         </div>
-        <p class="text-sm text-gray-400">Manage isolated accounts in the development database for rapid endpoint testing.</p>
-        <div id="session-list" class="space-y-2">
+        <div id="session-list" class="space-y-2.5">
           <p class="text-sm text-gray-500">Loading accounts...</p>
         </div>
       </div>
@@ -77,33 +152,16 @@
     <!-- TAB 3: Scenario Runner -->
     <section id="tab-scenarios" class="space-y-4 hidden">
       <div class="card-panel p-6 rounded-xl space-y-4">
-        <h2 class="text-lg font-semibold text-gray-200">Automated Starter Scenarios</h2>
-        <p class="text-sm text-gray-400">Run multi-step workflow verification against the dev server with live PASS / FAIL reporting.</p>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
-            <h3 class="font-medium text-amber-300">Auth Happy Path</h3>
-            <p class="text-xs text-gray-400">Register -> Verify -> Issue Token -> Fetch /api/me -> Revoke / Logout</p>
-            <button onclick="runScenario('auth-happy-path')" class="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded">Run Scenario</button>
-            <div id="res-auth-happy-path" class="text-xs space-y-1 mt-2"></div>
+        <div class="flex justify-between items-center">
+          <div>
+            <h2 class="text-lg font-semibold text-gray-200">Automated Multi-Step Scenarios</h2>
+            <p class="text-xs text-gray-400">Isolated database runs. Accounts created during each scenario are automatically deleted.</p>
           </div>
-          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
-            <h3 class="font-medium text-amber-300">Auth Negative Controls</h3>
-            <p class="text-xs text-gray-400">Wrong password rejection -> Unverified email coach gate</p>
-            <button onclick="runScenario('auth-negative-controls')" class="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded">Run Scenario</button>
-            <div id="res-auth-negative-controls" class="text-xs space-y-1 mt-2"></div>
-          </div>
-          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
-            <h3 class="font-medium text-amber-300">Commitment Lifecycle</h3>
-            <p class="text-xs text-gray-400">Accept -> Extend -> Complete ; Abandon (no-shame) -> Recover</p>
-            <button onclick="runScenario('commitment-lifecycle')" class="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded">Run Scenario</button>
-            <div id="res-commitment-lifecycle" class="text-xs space-y-1 mt-2"></div>
-          </div>
-          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
-            <h3 class="font-medium text-amber-300">Negative Control Check</h3>
-            <p class="text-xs text-gray-400">Verifies that a failing step correctly yields overall FAIL</p>
-            <button onclick="runScenario('negative-control-failure')" class="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded">Test Negative Control</button>
-            <div id="res-negative-control-failure" class="text-xs space-y-1 mt-2"></div>
-          </div>
+          <button onclick="runAllScenarios()" class="px-4 py-1.5 text-xs bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded shadow transition">Run All Scenarios</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="scenarios-grid">
+          <!-- Populated dynamically via JS -->
         </div>
       </div>
     </section>
@@ -131,21 +189,81 @@
   </div>
 
   <script>
-    let activeToken = localStorage.getItem('mythic_dev_token') || '';
+    let activeSession = JSON.parse(localStorage.getItem('mythic_dev_active_session') || 'null');
     let endpoints = [];
+    let selectedRoute = null;
+
+    const SAMPLES = {
+      'POST /api/auth/register': { username: 'dev_player_1', password: 'StrongPassword123!', email: 'player1@dev.local' },
+      'POST /api/auth/login': { login: 'dev_player_1', password: 'StrongPassword123!' },
+      'POST /api/auth/verify': { token: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' },
+      'POST /api/auth/verify-otp': { code: '123456' },
+      'POST /api/auth/forgot': { email: 'player1@dev.local' },
+      'POST /api/auth/reset': { token: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', password: 'NewStrongPassword123!' },
+      'POST /api/auth/email': { email: 'updated@dev.local' },
+      'POST /api/auth/resend': {},
+      'POST /api/auth/logout': {},
+      'PUT /api/save': { baseRevision: 0, progression: { version: 1, completedStages: [] } },
+      'POST /api/coach': { question: 'How do I hold this rule today?', gateId: 'beast-01' },
+      'POST /api/commitments': { gateId: 'beast-01', questId: 'beast-01-day-1', durationHours: 24, timeZone: 'UTC' },
+      'POST /api/commitments/:id/extend': { extensionHours: 24 },
+      'POST /api/commitments/:id/complete': {},
+      'POST /api/commitments/:id/abandon': {},
+      'POST /api/commitments/:id/recover': { gateId: 'beast-01', questId: 'beast-01-day-1', durationHours: 24, timeZone: 'UTC' },
+      'POST /api/semantic-advisory': {
+        gateId: 'beast-02',
+        stageId: 'beast-02-day-4',
+        fields: { action: 'I listened carefully before responding to the person.' }
+      }
+    };
+
+    const SCENARIOS = [
+      { id: 'auth-happy-path', title: 'Auth Happy Path', desc: 'Register -> Verify -> Login -> /api/me -> Logout -> Confirm 401' },
+      { id: 'auth-negative-controls', title: 'Auth Negative Controls', desc: 'Wrong password (401) -> Unverified coach gate (403)' },
+      { id: 'forgot-reset', title: 'Forgot Then Reset', desc: 'Forgot request -> Reset token -> Old password fails -> New succeeds' },
+      { id: 'commitment-lifecycle', title: 'Commitment Lifecycle', desc: 'Accept -> Extend -> Complete ; Abandon (no-shame terminal state)' },
+      { id: 'save-conflict', title: 'Save Conflict (Stale Revision)', desc: 'Device 1 saves rev 1 -> Device 2 sends stale rev 0 -> 409 Conflict' },
+      { id: 'rate-limit', title: 'Rate Limit Burst', desc: 'Probe endpoint repeatedly until 429 Retry-After is triggered' },
+      { id: 'idempotency-replay', title: 'Idempotency Replay & Conflict', desc: 'Send key -> Replay exact same -> Send changed body -> 409 Conflict' },
+      { id: 'expired-token', title: 'Expired Session Token', desc: 'Protected /api/me route with expired token returns 401' },
+      { id: 'advisory-anonymous', title: 'Advisory Anonymous Gate', desc: 'POST /api/semantic-advisory without auth header returns 401' },
+      { id: 'advisory-daily-cap', title: 'Advisory Daily User Cap', desc: 'Exceeding 20 daily checks returns 429 with Retry-After: 3600' },
+      { id: 'negative-control-failure', title: 'Control: a failing step must show FAIL', desc: 'Validates that a failing scenario step correctly catches and displays FAIL', isControl: true }
+    ];
+
+    function updateSessionBanner() {
+      const bannerName = document.getElementById('active-user-name');
+      const bannerStatus = document.getElementById('active-token-status');
+      const authNote = document.getElementById('auth-context-note');
+      if (activeSession && activeSession.username) {
+        bannerName.textContent = activeSession.username;
+        bannerStatus.textContent = activeSession.tokenStatus || 'valid';
+        bannerStatus.className = 'px-1.5 py-0.5 rounded text-[10px] ' +
+          (activeSession.tokenStatus === 'valid' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800');
+        if (authNote) authNote.textContent = 'Active Token: ' + activeSession.username + ' (' + (activeSession.tokenStatus || 'valid') + ')';
+      } else {
+        bannerName.textContent = 'None';
+        bannerStatus.textContent = 'no token';
+        bannerStatus.className = 'px-1.5 py-0.5 rounded text-[10px] bg-gray-800 text-gray-400';
+        if (authNote) authNote.textContent = 'No Active Session (Anonymous)';
+      }
+    }
 
     function switchTab(tabId) {
       ['endpoints', 'sessions', 'scenarios', 'health', 'checklist'].forEach(t => {
         document.getElementById('tab-' + t).classList.add('hidden');
         const b = document.getElementById('btn-tab-' + t);
-        b.className = 'px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400';
+        if (b) b.className = 'px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400';
       });
       document.getElementById('tab-' + tabId).classList.remove('hidden');
-      document.getElementById('btn-tab-' + tabId).className = 'px-4 py-2 text-sm font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      const activeBtn = document.getElementById('btn-tab-' + tabId);
+      if (activeBtn) activeBtn.className = 'px-4 py-2 text-sm font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40';
       if (tabId === 'endpoints') loadEndpoints();
       if (tabId === 'sessions') loadSessions();
+      if (tabId === 'scenarios') renderScenariosGrid();
       if (tabId === 'health') loadHealth();
       if (tabId === 'checklist') loadChecklist();
+      updateSessionBanner();
     }
 
     async function loadEndpoints() {
@@ -153,30 +271,157 @@
         const res = await fetch('/__dev/api/manifest');
         const data = await res.json();
         endpoints = data.endpoints || [];
+        document.getElementById('route-count').textContent = endpoints.length + ' routes';
         const container = document.getElementById('endpoint-list');
-        container.innerHTML = endpoints.map(e => `
-          <div class="p-3 rounded-lg bg-gray-900 border border-gray-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
-            <div class="space-y-1">
-              <div class="flex items-center gap-2">
-                <span class="text-xs font-mono font-bold px-2 py-0.5 rounded ${e.method === 'GET' ? 'bg-blue-900 text-blue-200' : e.method === 'POST' ? 'bg-emerald-900 text-emerald-200' : 'bg-amber-900 text-amber-200'}">${e.method}</span>
-                <span class="font-mono text-sm text-gray-200">${e.path}</span>
-                <span class="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 font-mono">${e.access}</span>
-              </div>
-              <p class="text-xs text-gray-400">${e.description || ''}</p>
+        container.innerHTML = endpoints.map((e, idx) => `
+          <button onclick="selectRoute(${idx})" class="w-full text-left p-2.5 rounded-lg bg-gray-900 hover:bg-gray-800/80 border border-gray-800 flex justify-between items-center transition ${selectedRoute === e ? 'ring-1 ring-amber-500 bg-gray-800' : ''}">
+            <div class="flex items-center gap-2 truncate">
+              <span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${e.method === 'GET' ? 'bg-blue-900 text-blue-200' : e.method === 'POST' ? 'bg-emerald-900 text-emerald-200' : 'bg-amber-900 text-amber-200'}">${e.method}</span>
+              <span class="font-mono text-xs text-gray-200 truncate">${e.path}</span>
             </div>
-            <button onclick="copyCurl('${e.method}', '${e.path}')" class="text-xs px-2 py-1 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded font-mono">Copy curl</button>
-          </div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-950 text-gray-400 font-mono">${e.access}</span>
+          </button>
         `).join('');
+        if (!selectedRoute && endpoints.length > 0) {
+          selectRoute(0);
+        }
       } catch (err) {
-        document.getElementById('endpoint-list').innerHTML = '<p class="text-red-400 text-sm">Failed to load manifest.</p>';
+        document.getElementById('endpoint-list').innerHTML = '<p class="text-rose-400 text-xs">Failed to load manifest.</p>';
       }
     }
 
-    function copyCurl(method, path) {
-      const authHeader = activeToken ? `-H "Authorization: Bearer ${activeToken}" ` : '';
-      const cmd = `curl -X ${method} http://localhost:8787${path} ${authHeader}-H "Content-Type: application/json"`;
+    function selectRoute(idx) {
+      selectedRoute = endpoints[idx];
+      if (!selectedRoute) return;
+      document.getElementById('selected-method').textContent = selectedRoute.method;
+      document.getElementById('selected-method').className = 'text-xs font-mono font-bold px-2 py-0.5 rounded ' +
+        (selectedRoute.method === 'GET' ? 'bg-blue-900 text-blue-200' : selectedRoute.method === 'POST' ? 'bg-emerald-900 text-emerald-200' : 'bg-amber-900 text-amber-200');
+      document.getElementById('selected-path').textContent = selectedRoute.path;
+      document.getElementById('selected-access').textContent = selectedRoute.access;
+      document.getElementById('selected-desc').textContent = selectedRoute.description || '';
+
+      const key = selectedRoute.method + ' ' + selectedRoute.path;
+      const paramCont = document.getElementById('param-container');
+      if (selectedRoute.path.includes(':id')) {
+        paramCont.classList.remove('hidden');
+      } else {
+        paramCont.classList.add('hidden');
+      }
+
+      const bodyCont = document.getElementById('body-editor-container');
+      const bodyBox = document.getElementById('request-body');
+      if (selectedRoute.method === 'GET') {
+        bodyCont.classList.add('hidden');
+        bodyBox.value = '';
+      } else {
+        bodyCont.classList.remove('hidden');
+        const sample = SAMPLES[key] || {};
+        bodyBox.value = JSON.stringify(sample, null, 2);
+      }
+      loadEndpoints();
+    }
+
+    function formatBodyJson() {
+      const box = document.getElementById('request-body');
+      try {
+        box.value = JSON.stringify(JSON.parse(box.value), null, 2);
+      } catch (e) {
+        alert('Invalid JSON syntax: ' + e.message);
+      }
+    }
+
+    function copyCurl() {
+      if (!selectedRoute) return;
+      let path = selectedRoute.path;
+      if (path.includes(':id')) {
+        const idVal = document.getElementById('input-param-id').value.trim() || '1';
+        path = path.replace(':id', idVal);
+      }
+      const token = activeSession?.token;
+      const authHeader = token ? '-H "Authorization: Bearer ' + token + '" ' : '';
+      let cmd = 'curl -X ' + selectedRoute.method + ' http://localhost:8787' + path + ' ' + authHeader;
+      if (selectedRoute.method !== 'GET') {
+        cmd += '-H "Content-Type: application/json" ';
+        if (document.getElementById('chk-auto-idem').checked) {
+          cmd += '-H "Idempotency-Key: ' + crypto.randomUUID() + '" ';
+        }
+        const bodyText = document.getElementById('request-body').value.trim();
+        if (bodyText) {
+          cmd += "-d '" + bodyText.replace(/'/g, "'\\''") + "'";
+        }
+      }
       navigator.clipboard.writeText(cmd);
-      alert('Copied curl command to clipboard');
+      alert('Curl command copied to clipboard (token included).');
+    }
+
+    async function sendExplorerRequest() {
+      if (!selectedRoute) return;
+      let path = selectedRoute.path;
+      if (path.includes(':id')) {
+        const idVal = document.getElementById('input-param-id').value.trim() || '1';
+        path = path.replace(':id', idVal);
+      }
+
+      const meta = document.getElementById('resp-meta');
+      const viewer = document.getElementById('response-viewer');
+      const errBox = document.getElementById('resp-error-envelope');
+      errBox.classList.add('hidden');
+      meta.innerHTML = '<span class="text-xs text-amber-400 animate-pulse">Sending...</span>';
+
+      const headers = {};
+      if (activeSession?.token) {
+        headers['authorization'] = 'Bearer ' + activeSession.token;
+      }
+      if (selectedRoute.method !== 'GET' && document.getElementById('chk-auto-idem').checked) {
+        headers['idempotency-key'] = crypto.randomUUID();
+      }
+
+      let parsedBody = null;
+      if (selectedRoute.method !== 'GET') {
+        try {
+          const raw = document.getElementById('request-body').value.trim();
+          if (raw) parsedBody = JSON.parse(raw);
+        } catch (e) {
+          meta.innerHTML = '<span class="text-xs text-rose-400">JSON Parse Error</span>';
+          viewer.textContent = 'Invalid JSON: ' + e.message;
+          return;
+        }
+      }
+
+      try {
+        const res = await fetch('/__dev/api/explorer/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: selectedRoute.method,
+            path,
+            headers,
+            body: parsedBody,
+          }),
+        });
+        const data = await res.json();
+        const statusClass = data.status < 300 ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : data.status < 500 ? 'bg-amber-950 text-amber-300 border-amber-800' : 'bg-rose-950 text-rose-300 border-rose-800';
+
+        meta.innerHTML = `
+          <span class="text-xs px-2 py-0.5 rounded border font-mono ${statusClass}">${data.status} ${data.statusText || ''}</span>
+          <span class="text-xs text-gray-400 font-mono">${data.latencyMs}ms</span>
+          <span class="text-[10px] text-gray-500 font-mono">reqId: ${data.requestId || 'none'}</span>
+        `;
+
+        if (data.status >= 400 && data.body && data.body.error) {
+          errBox.classList.remove('hidden');
+          const code = typeof data.body.error === 'object' ? (data.body.error.code || data.errorCode) : data.body.error;
+          const msg = typeof data.body.error === 'object' ? data.body.error.message : data.body.error;
+          document.getElementById('err-code').textContent = String(code).toUpperCase();
+          document.getElementById('err-reqid').textContent = data.requestId || '';
+          document.getElementById('err-msg').textContent = msg || '';
+        }
+
+        viewer.textContent = JSON.stringify(data.body, null, 2);
+      } catch (err) {
+        meta.innerHTML = '<span class="text-xs text-rose-400">Request Failed</span>';
+        viewer.textContent = err.message;
+      }
     }
 
     async function loadSessions() {
@@ -184,45 +429,98 @@
         const res = await fetch('/__dev/api/sessions');
         const data = await res.json();
         const container = document.getElementById('session-list');
-        if (!data.sessions || data.sessions.length === 0) {
-          container.innerHTML = '<p class="text-sm text-gray-500">No test sessions created yet. Click "Create Test Account" above.</p>';
+        const sessions = data.sessions || [];
+        if (sessions.length === 0) {
+          container.innerHTML = '<p class="text-sm text-gray-500">No test sessions created. Click "Create Test Account" to start.</p>';
           return;
         }
-        container.innerHTML = data.sessions.map(s => `
-          <div class="p-3 rounded-lg bg-gray-900 border border-gray-800 flex justify-between items-center">
-            <div>
-              <p class="text-sm font-semibold text-gray-200">${s.username} (${s.email})</p>
-              <p class="text-xs text-gray-400 font-mono">Token: ${s.token.slice(0, 16)}...</p>
+        container.innerHTML = sessions.map(s => {
+          const isActive = activeSession && activeSession.userId === s.userId;
+          const statusClass = s.tokenStatus === 'valid' ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-rose-950 text-rose-300 border-rose-800';
+          return `
+            <div class="p-3.5 rounded-lg bg-gray-900 border ${isActive ? 'border-amber-500 ring-1 ring-amber-500/50' : 'border-gray-800'} flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-sm text-gray-200">${s.username}</span>
+                  <span class="text-xs px-2 py-0.5 rounded border font-mono ${statusClass}">${s.tokenStatus}</span>
+                  <span class="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400">${s.verified ? '✓ Verified' : 'Unverified'}</span>
+                </div>
+                <p class="text-xs text-gray-400 font-mono">${s.email} · Created: ${new Date(s.createdAt).toLocaleTimeString()}</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button onclick="selectSession(${JSON.stringify(s).replace(/"/g, '&quot;')})" class="text-xs px-3 py-1.5 ${isActive ? 'bg-amber-500 text-black font-bold' : 'bg-gray-800 hover:bg-gray-700 text-gray-200 font-medium'} rounded">
+                  ${isActive ? 'Active' : 'Select'}
+                </button>
+                <button onclick="deleteSession(${s.userId})" class="text-xs px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800/80 rounded">
+                  Delete
+                </button>
+              </div>
             </div>
-            <button onclick="selectSession('${s.token}', '${s.username}')" class="text-xs px-3 py-1 bg-amber-600 hover:bg-amber-500 text-black font-semibold rounded">
-              ${activeToken === s.token ? 'Active' : 'Select'}
-            </button>
-          </div>
-        `).join('');
+          `;
+        }).join('');
       } catch (err) {
-        document.getElementById('session-list').innerHTML = '<p class="text-red-400 text-sm">Failed to load sessions.</p>';
+        document.getElementById('session-list').innerHTML = '<p class="text-rose-400 text-xs">Failed to load sessions.</p>';
       }
     }
 
     async function createTestSession() {
       const res = await fetch('/__dev/api/sessions', { method: 'POST' });
-      const data = await res.json();
-      if (data.token) {
-        selectSession(data.token, data.username);
+      const s = await res.json();
+      if (s.userId) {
+        selectSession(s);
         loadSessions();
       }
     }
 
-    function selectSession(token, username) {
-      activeToken = token;
-      localStorage.setItem('mythic_dev_token', token);
-      document.getElementById('token-badge').textContent = 'Active: ' + username;
+    async function deleteSession(id) {
+      await fetch('/__dev/api/sessions/' + id, { method: 'DELETE' });
+      if (activeSession && activeSession.userId === id) {
+        activeSession = null;
+        localStorage.removeItem('mythic_dev_active_session');
+        updateSessionBanner();
+      }
       loadSessions();
+    }
+
+    async function deleteAllSessions() {
+      if (!confirm('Delete all dev sessions?')) return;
+      await fetch('/__dev/api/sessions', { method: 'DELETE' });
+      activeSession = null;
+      localStorage.removeItem('mythic_dev_active_session');
+      updateSessionBanner();
+      loadSessions();
+    }
+
+    function selectSession(session) {
+      activeSession = session;
+      localStorage.setItem('mythic_dev_active_session', JSON.stringify(session));
+      updateSessionBanner();
+      loadSessions();
+    }
+
+    function renderScenariosGrid() {
+      const grid = document.getElementById('scenarios-grid');
+      grid.innerHTML = SCENARIOS.map(s => `
+        <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
+          <div class="flex justify-between items-start gap-2">
+            <div>
+              <h3 class="font-medium text-amber-300 text-sm">${s.title}</h3>
+              <p class="text-xs text-gray-400 mt-0.5">${s.desc}</p>
+            </div>
+            <button onclick="runScenario('${s.id}')" id="btn-run-${s.id}" class="text-xs px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded shadow transition whitespace-nowrap">Run</button>
+          </div>
+          <div id="res-${s.id}" class="text-xs space-y-1.5 hidden"></div>
+        </div>
+      `).join('');
     }
 
     async function runScenario(scenarioId) {
       const target = document.getElementById('res-' + scenarioId);
-      target.innerHTML = '<p class="text-amber-400">Running scenario...</p>';
+      const btn = document.getElementById('btn-run-' + scenarioId);
+      target.classList.remove('hidden');
+      target.innerHTML = '<p class="text-amber-400 animate-pulse text-xs">Executing scenario against local server...</p>';
+      if (btn) btn.disabled = true;
+
       try {
         const res = await fetch('/__dev/api/run-scenario', {
           method: 'POST',
@@ -230,22 +528,57 @@
           body: JSON.stringify({ scenarioId }),
         });
         const data = await res.json();
+        const scMeta = SCENARIOS.find(s => s.id === scenarioId);
+
+        // For negative control card: if the failing step correctly failed (overall status FAIL), it behaves as expected -> PASS!
+        let displayStatus = data.status;
+        let isPass = data.status === 'PASS';
+        if (scMeta?.isControl) {
+          isPass = data.status === 'FAIL';
+          displayStatus = isPass ? 'PASS (Control verified)' : 'FAIL (Unmet expectation)';
+        }
+
+        const borderClass = isPass ? 'border-emerald-800/80 bg-emerald-950/20' : 'border-rose-800/80 bg-rose-950/20';
+        const textClass = isPass ? 'text-emerald-400' : 'text-rose-400';
+
         target.innerHTML = `
-          <div class="p-2 rounded bg-black/40 border border-gray-800 space-y-1">
-            <div class="flex justify-between items-center font-bold ${data.status === 'PASS' ? 'text-emerald-400' : 'text-rose-400'}">
-              <span>Overall: ${data.status}</span>
+          <div class="p-2.5 rounded-lg border ${borderClass} space-y-2">
+            <div class="flex justify-between items-center font-bold text-xs ${textClass}">
+              <span>Result: ${displayStatus}</span>
               <span class="text-gray-400 font-normal">${data.durationMs}ms</span>
             </div>
-            ${data.steps.map(s => `
-              <div class="flex justify-between text-xs">
-                <span class="text-gray-300">${s.name}</span>
-                <span class="${s.status === 'PASS' ? 'text-emerald-400' : 'text-rose-400'} font-semibold">${s.status}</span>
-              </div>
-            `).join('')}
+            <div class="space-y-1">
+              ${(data.steps || []).map(s => {
+                const sPass = s.status === 'PASS';
+                return `
+                  <div class="p-1.5 rounded bg-black/40 border border-gray-800/80 space-y-0.5">
+                    <div class="flex justify-between items-center text-[11px]">
+                      <span class="text-gray-200 font-medium">${s.name}</span>
+                      <span class="${sPass ? 'text-emerald-400' : 'text-rose-400'} font-bold">${s.status}</span>
+                    </div>
+                    ${!sPass ? `
+                      <div class="text-[10px] text-rose-300 font-mono bg-rose-950/50 p-1 rounded mt-0.5 space-y-0.5">
+                        <div><span class="text-gray-400">Target:</span> [${s.method}] ${s.path}</div>
+                        <div><span class="text-gray-400">Status:</span> Expected ${s.expectedStatus}, got ${s.actualStatus}</div>
+                        <div><span class="text-gray-400">Code:</span> ${s.errorCode || 'NONE'} · <span class="text-gray-400">reqId:</span> ${s.requestId || 'NONE'}</div>
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
           </div>
         `;
       } catch (err) {
-        target.innerHTML = '<p class="text-rose-400">Scenario execution failed.</p>';
+        target.innerHTML = '<p class="text-rose-400 text-xs">Execution failed: ' + err.message + '</p>';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function runAllScenarios() {
+      for (const s of SCENARIOS) {
+        await runScenario(s.id);
       }
     }
 
@@ -274,7 +607,7 @@
           </div>
         `;
       } catch (err) {
-        document.getElementById('health-details').innerHTML = '<p class="text-rose-400">Failed to load health status.</p>';
+        document.getElementById('health-details').innerHTML = '<p class="text-rose-400 text-xs">Failed to load health status.</p>';
       }
     }
 
@@ -285,7 +618,7 @@
         const container = document.getElementById('checklist-items');
         container.innerHTML = (data.items || []).map(item => `
           <div class="p-3 rounded-lg bg-gray-900 border border-gray-800 flex items-start gap-3">
-            <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleChecklistItem('${item.id}', this.checked)" class="mt-1 h-4 w-4 rounded border-gray-700 bg-gray-800 text-amber-500 focus:ring-amber-500">
+            <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleChecklistItem('${item.id}', this.checked)" class="mt-1 h-4 w-4 rounded border-gray-700 bg-gray-800 text-amber-500 focus:ring-amber-500 cursor-pointer">
             <div class="space-y-0.5 flex-1">
               <div class="flex items-center gap-2">
                 <span class="text-xs font-semibold px-2 py-0.5 rounded bg-gray-800 text-amber-300 font-mono">${item.category}</span>
@@ -296,7 +629,7 @@
           </div>
         `).join('');
       } catch (err) {
-        document.getElementById('checklist-items').innerHTML = '<p class="text-rose-400">Failed to load checklist.</p>';
+        document.getElementById('checklist-items').innerHTML = '<p class="text-rose-400 text-xs">Failed to load checklist.</p>';
       }
     }
 
@@ -309,6 +642,7 @@
       loadChecklist();
     }
 
+    updateSessionBanner();
     loadEndpoints();
   </script>
 </body>

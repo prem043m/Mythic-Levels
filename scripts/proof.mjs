@@ -17,6 +17,8 @@ const SERVER_TEST_FILES = [
   'server/commitments.test.js',
   'server/semanticJudge.test.js',
   'server/apiContract.test.js',
+  'server/stateMachines.test.js',
+  'server/devConsole.test.js',
 ]
 
 function parseArgs(argv) {

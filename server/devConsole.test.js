@@ -166,3 +166,121 @@ test('PROOF[P-DEV-05] scenario runner reports a failing step as FAIL (negative c
     await srv.close()
   }
 })
+
+test('PROOF[P-DEV-06] failing scenario step details show method, path, statuses, error code and request id without tokens or text', async () => {
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  try {
+    const res = await fetch(`${srv.base}/__dev/api/run-scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenarioId: 'negative-control-failure' }),
+    })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    const failingStep = body.steps.find((s) => s.status === 'FAIL')
+    assert.ok(failingStep, 'Must have a failing step')
+
+    // 1. Required fields are present on failing step
+    assert.equal(failingStep.method, 'GET')
+    assert.equal(failingStep.path, '/api/health')
+    assert.equal(failingStep.expectedStatus, 404)
+    assert.equal(failingStep.actualStatus, 200)
+    assert.ok('errorCode' in failingStep)
+    assert.ok('requestId' in failingStep)
+    assert.ok(failingStep.details.length > 0)
+
+    // 2. Never show tokens or player text
+    const stringified = JSON.stringify(failingStep)
+    assert.equal(/bearer\s+[a-f0-9]{32,}/i.test(stringified), false, 'Tokens must never appear in step details')
+    assert.equal(stringified.includes('reflection'), false, 'Player reflection text must not leak')
+
+    // 3. Negative control: A passing step has status PASS and matches expected status
+    const passingStep = body.steps.find((s) => s.status === 'PASS')
+    assert.ok(passingStep, 'Must have a passing step')
+    assert.equal(passingStep.status, 'PASS')
+    assert.equal(passingStep.actualStatus, passingStep.expectedStatus)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-DEV-07] scenario run leaves no accounts in database (isolation test)', async () => {
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  const devDb = openDb(srv.devDbPath)
+  try {
+    const countBefore = devDb.prepare('select count(*) as count from users').get().count
+
+    // Run commitment lifecycle scenario (which registers players)
+    const res1 = await fetch(`${srv.base}/__dev/api/run-scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenarioId: 'commitment-lifecycle' }),
+    })
+    assert.equal(res1.status, 200)
+    const body1 = await res1.json()
+    assert.equal(body1.status, 'PASS', 'Scenario should pass')
+
+    // 1. Account count must be unchanged after first run
+    const countAfter1 = devDb.prepare('select count(*) as count from users').get().count
+    assert.equal(countAfter1, countBefore, 'Scenario must delete all created accounts on completion')
+
+    // 2. Run the scenario a second time
+    const res2 = await fetch(`${srv.base}/__dev/api/run-scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenarioId: 'commitment-lifecycle' }),
+    })
+    assert.equal(res2.status, 200)
+
+    // Account count must remain unchanged after second run
+    const countAfter2 = devDb.prepare('select count(*) as count from users').get().count
+    assert.equal(countAfter2, countBefore, 'Running scenario twice must leave account count unchanged')
+
+    // 3. Negative control: directly inserting an account without scenario cleanup increases count
+    devDb.prepare("insert into users(username, salt, hash, created_at, email) values('unmanaged_ctrl', 's', 'h', '2026-01-01', 'ctrl@dev.local')").run()
+    const countDirty = devDb.prepare('select count(*) as count from users').get().count
+    assert.equal(countDirty, countBefore + 1, 'Negative control: uncleaned account increases count')
+    devDb.prepare("delete from users where username='unmanaged_ctrl'").run()
+  } finally {
+    devDb.close()
+    await srv.close()
+  }
+})
+
+test('PROOF[P-DEV-08] endpoint explorer sends live requests using active session and displays status panel', async () => {
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  try {
+    // 1. Explorer sends GET /api/health
+    const res = await fetch(`${srv.base}/__dev/api/explorer/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'GET',
+        path: '/api/health',
+      }),
+    })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.status, 200)
+    assert.ok(body.latencyMs >= 0)
+    assert.ok(body.requestId)
+    assert.equal(body.body?.ok, true)
+
+    // 2. Negative control: Explorer sends unauthorized GET /api/me
+    const unauthRes = await fetch(`${srv.base}/__dev/api/explorer/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        method: 'GET',
+        path: '/api/me',
+      }),
+    })
+    assert.equal(unauthRes.status, 200) // The proxy succeeds and returns upstream error status
+    const unauthBody = await unauthRes.json()
+    assert.equal(unauthBody.status, 401)
+    assert.equal(unauthBody.errorCode, 'UNAUTHORIZED')
+    assert.equal(unauthBody.body?.error, 'unauthorized')
+  } finally {
+    await srv.close()
+  }
+})

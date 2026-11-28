@@ -65,7 +65,7 @@ export async function handleAuthRoute({
     if (route.endsWith('/register') || route.endsWith('/login')) {
       const r = route.endsWith('/register')
         ? registerUser(db, body.username, body.password, body.email, { clock })
-        : verifyUser(db, body.username, body.password)
+        : verifyUser(db, body.username || body.login, body.password)
       if (r.error) return send(res, STATUS[r.error] || 400, { error: r.error })
       if (route.endsWith('/register')) {
         let emailDelivery
