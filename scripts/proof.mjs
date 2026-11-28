@@ -15,6 +15,7 @@ const SERVER_TEST_FILES = [
   'server/emailService.test.js',
   'server/geminiSemanticProvider.test.js',
   'server/commitments.test.js',
+  'server/semanticJudge.test.js',
 ]
 
 function parseArgs(argv) {
