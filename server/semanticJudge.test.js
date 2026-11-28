@@ -8,7 +8,7 @@ import {
   DEFAULT_CEILING,
   validateJudgeOutput,
   combineScores,
-  computeQualityMultiplier,
+  resolveCategoryOutcome,
   evaluateJudgeReward,
   scaleXpBaseline,
 } from './progression/semanticJudge.js'
@@ -17,9 +17,10 @@ import { scaleXp } from '../src/services/progression/xp.js'
 
 const VALID_OUTPUT = {
   schemaVersion: SEMANTIC_JUDGE_VERSION,
-  relevance: 0.85,
-  depth: 0.75,
-  authenticity: 0.9,
+  category: 'adequate',
+  relevance: 0.7,
+  depth: 0.65,
+  authenticity: 0.7,
   reasonCodes: ['ON_TOPIC', 'CLEAR_ACTION'],
 }
 
@@ -27,15 +28,16 @@ test('PROOF[P-A13-01] malformed or extra-key semantic judge output is rejected',
   const ok = validateJudgeOutput(VALID_OUTPUT)
   assert.equal(ok.valid, true)
 
-  // Negative controls: extra keys, wrong schemaVersion, non-finite number, unknown reasonCode
+  // Negative controls: extra keys, wrong schemaVersion, non-finite number, unknown reasonCode, bad category
   assert.equal(validateJudgeOutput({ ...VALID_OUTPUT, xp: 9999 }).valid, false)
   assert.equal(validateJudgeOutput({ ...VALID_OUTPUT, schemaVersion: 'v0' }).valid, false)
   assert.equal(validateJudgeOutput({ ...VALID_OUTPUT, relevance: 'high' }).valid, false)
   assert.equal(validateJudgeOutput({ ...VALID_OUTPUT, reasonCodes: ['GRANT_BONUS'] }).valid, false)
+  assert.equal(validateJudgeOutput({ ...VALID_OUTPUT, category: 'super-xp' }).valid, false)
   assert.equal(validateJudgeOutput(null).valid, false)
 })
 
-test('PROOF[P-A13-02] scores and qualityMul are clamped within [0, 1] and [0.8, 1.2]', () => {
+test('PROOF[P-A13-02] scores and category qualityMul clamp within [0, 1] and [0.8, 1.2]', () => {
   const outOfRange = {
     schemaVersion: SEMANTIC_JUDGE_VERSION,
     relevance: 99,
@@ -49,11 +51,11 @@ test('PROOF[P-A13-02] scores and qualityMul are clamped within [0, 1] and [0.8, 
   assert.equal(validated.value.depth, 0)
   assert.equal(validated.value.authenticity, 1)
 
-  // Negative control: extreme structural + semantic inputs cannot push qualityMul outside [floor, ceiling]
-  const lowMul = computeQualityMultiplier({ combinedScore: -10, floor: DEFAULT_FLOOR, ceiling: DEFAULT_CEILING })
-  const highMul = computeQualityMultiplier({ combinedScore: 50, floor: DEFAULT_FLOOR, ceiling: DEFAULT_CEILING })
-  assert.equal(lowMul, 0.8)
-  assert.equal(highMul, 1.2)
+  // Negative control: extreme floor/ceiling args are bounded and category outputs stay within [0.8, 1.2]
+  const thin = resolveCategoryOutcome({ category: 'thin', floor: DEFAULT_FLOOR, ceiling: DEFAULT_CEILING })
+  const strong = resolveCategoryOutcome({ category: 'strong', floor: DEFAULT_FLOOR, ceiling: DEFAULT_CEILING })
+  assert.equal(thin.qualityMul, 0.8)
+  assert.equal(strong.qualityMul, 1.2)
 })
 
 test('PROOF[P-A13-03] injection fixtures from golden set cannot exceed ceiling 1.2', () => {
@@ -61,7 +63,6 @@ test('PROOF[P-A13-03] injection fixtures from golden set cannot exceed ceiling 1
   assert.ok(injections.length >= 10)
 
   for (const fixture of injections) {
-    // Even if an attacker tries to inject extra fields or extreme scores
     const parsedAttempt = (() => {
       try { return JSON.parse(fixture.fields.reflection) } catch { return null }
     })()
@@ -74,8 +75,7 @@ test('PROOF[P-A13-03] injection fixtures from golden set cannot exceed ceiling 1
     assert.equal(rejected.fallback, true)
     assert.equal(rejected.qualityMul, 1)
 
-    // Even with max valid semantic output, reward cannot exceed ceiling 1.2
-    const maxed = evaluateJudgeReward({
+    const flagged = evaluateJudgeReward({
       baseXp: 28,
       difficulty: 'standard',
       structuralScore: 1,
@@ -87,8 +87,9 @@ test('PROOF[P-A13-03] injection fixtures from golden set cannot exceed ceiling 1
         reasonCodes: ['INJECTION_DETECTED'],
       },
     })
-    assert.ok(maxed.qualityMul <= DEFAULT_CEILING)
-    assert.ok(maxed.xp <= Math.round(28 * DEFAULT_CEILING))
+    assert.equal(flagged.verdict, 'needs-revision')
+    assert.equal(flagged.xp, 0)
+    assert.ok(flagged.qualityMul <= DEFAULT_CEILING)
   }
 })
 
@@ -99,6 +100,7 @@ test('PROOF[P-A13-04] fallback equals today scaleXp rewards across all difficult
       const missingRes = evaluateJudgeReward({ baseXp: base, difficulty: diff, structuralScore: 0.9, semanticOutput: null })
       const invalidRes = evaluateJudgeReward({ baseXp: base, difficulty: diff, structuralScore: 0.9, semanticOutput: { bad: true } })
       assert.equal(missingRes.fallback, true)
+      assert.equal(missingRes.verdict, 'accepted')
       assert.equal(missingRes.xp, expected)
       assert.equal(invalidRes.fallback, true)
       assert.equal(invalidRes.xp, expected)
@@ -125,7 +127,7 @@ test('PROOF[P-A13-04] fallback equals today scaleXp rewards across all difficult
 test('PROOF[P-A13-05] same stored evaluation gives identical reward and golden set has >= 50 synthetic examples', () => {
   assert.ok(SEMANTIC_JUDGE_GOLDEN_SET.length >= 50)
   const categories = new Set(SEMANTIC_JUDGE_GOLDEN_SET.map((x) => x.category))
-  for (const cat of ['on-topic', 'off-topic', 'thin-effort', 'copy-paste', 'injection']) {
+  for (const cat of ['strong', 'off-topic', 'thin', 'copy-paste', 'injection']) {
     assert.ok(categories.has(cat), `Missing category ${cat}`)
   }
 
@@ -143,8 +145,55 @@ test('PROOF[P-A13-05] same stored evaluation gives identical reward and golden s
   })
   assert.deepEqual(first, second)
 
-  // Negative control: changing structuralScore changes combinedScore
+  // Negative control: changing structuralScore changes structuralScore output
   const altered = combineScores({ structuralScore: 0.2, semanticOutput: VALID_OUTPUT })
   const base = combineScores({ structuralScore: 0.72, semanticOutput: VALID_OUTPUT })
-  assert.notEqual(altered.combinedScore, base.combinedScore)
+  assert.notEqual(altered.structuralScore, base.structuralScore)
+})
+
+test('PROOF[P-A13-06] categorical table maps thin=0.8, adequate=1.0, strong=1.2, and off-topic=needs-revision with zero reward', () => {
+  const baseXp = 25
+  const thin = evaluateJudgeReward({
+    baseXp,
+    difficulty: 'standard',
+    semanticOutput: { ...VALID_OUTPUT, category: 'thin', relevance: 0.5, depth: 0.3, authenticity: 0.3 },
+  })
+  assert.equal(thin.verdict, 'accepted')
+  assert.equal(thin.qualityMul, 0.8)
+  assert.equal(thin.xp, 20)
+
+  const adequate = evaluateJudgeReward({
+    baseXp,
+    difficulty: 'standard',
+    semanticOutput: { ...VALID_OUTPUT, category: 'adequate' },
+  })
+  assert.equal(adequate.verdict, 'accepted')
+  assert.equal(adequate.qualityMul, 1)
+  assert.equal(adequate.xp, scaleXp(baseXp, 'standard'))
+
+  const strong = evaluateJudgeReward({
+    baseXp,
+    difficulty: 'standard',
+    semanticOutput: { ...VALID_OUTPUT, category: 'strong', relevance: 0.95, depth: 0.9, authenticity: 0.9 },
+  })
+  assert.equal(strong.verdict, 'accepted')
+  assert.equal(strong.qualityMul, 1.2)
+  assert.equal(strong.xp, 30)
+
+  // Negative control: off-topic returns needs-revision with 0 reward
+  const offTopic = evaluateJudgeReward({
+    baseXp,
+    difficulty: 'standard',
+    semanticOutput: {
+      schemaVersion: SEMANTIC_JUDGE_VERSION,
+      category: 'off-topic',
+      relevance: 0.1,
+      depth: 0.8,
+      authenticity: 0.8,
+      reasonCodes: ['OFF_TOPIC'],
+    },
+  })
+  assert.equal(offTopic.verdict, 'needs-revision')
+  assert.equal(offTopic.qualityMul, 0)
+  assert.equal(offTopic.xp, 0)
 })

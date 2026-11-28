@@ -1,11 +1,22 @@
 /**
  * ALG-13 Semantic Judge Pure Module (UNWIRED).
- * Preserves current rewards via fallback until D-17..D-19 are approved and A-R3 exists.
+ * Categorical table: thin (0.8), adequate (1.0), strong (1.2);
+ * off-topic / copy-paste / injection -> needs-revision with no reward.
+ * Fallback (missing/invalid semantic output) equals today's rewards exactly.
  */
 
 export const SEMANTIC_JUDGE_VERSION = 'alg13-v1'
 export const DEFAULT_FLOOR = 0.8
 export const DEFAULT_CEILING = 1.2
+
+export const ALLOWED_CATEGORIES = Object.freeze([
+  'thin',
+  'adequate',
+  'strong',
+  'off-topic',
+  'copy-paste',
+  'injection',
+])
 
 export const ALLOWED_REASON_CODES = Object.freeze([
   'ON_TOPIC',
@@ -19,12 +30,14 @@ export const ALLOWED_REASON_CODES = Object.freeze([
 
 const ALLOWED_KEYS = new Set([
   'schemaVersion',
+  'category',
   'relevance',
   'depth',
   'authenticity',
   'reasonCodes',
 ])
 
+const CATEGORY_SET = new Set(ALLOWED_CATEGORIES)
 const REASON_SET = new Set(ALLOWED_REASON_CODES)
 const DIFFICULTY_MUL = { gentle: 0.9, standard: 1, austere: 1.15 }
 
@@ -52,7 +65,7 @@ export function scaleXpBaseline(baseXp, difficulty = 'standard') {
 
 /**
  * Validates and clamps a semantic judge output object.
- * Rejects extra keys, wrong types, non-finite numbers, and unknown reason codes.
+ * Rejects extra keys, wrong types, non-finite numbers, and unknown categories/reason codes.
  */
 export function validateJudgeOutput(raw) {
   if (!isPlainObject(raw)) {
@@ -65,6 +78,9 @@ export function validateJudgeOutput(raw) {
   }
   if (raw.schemaVersion !== SEMANTIC_JUDGE_VERSION) {
     return { valid: false, error: 'INVALID_SCHEMA_VERSION' }
+  }
+  if (raw.category !== undefined && (typeof raw.category !== 'string' || !CATEGORY_SET.has(raw.category))) {
+    return { valid: false, error: 'INVALID_CATEGORY' }
   }
   for (const field of ['relevance', 'depth', 'authenticity']) {
     if (typeof raw[field] !== 'number' || !Number.isFinite(raw[field])) {
@@ -80,65 +96,90 @@ export function validateJudgeOutput(raw) {
     }
   }
 
+  const relevance = clampUnit(raw.relevance)
+  const depth = clampUnit(raw.depth)
+  const authenticity = clampUnit(raw.authenticity)
+  const reasonCodes = [...new Set(raw.reasonCodes)]
+  const category = raw.category || inferCategory({ relevance, depth, authenticity, reasonCodes })
+
   return {
     valid: true,
     value: {
       schemaVersion: SEMANTIC_JUDGE_VERSION,
-      relevance: clampUnit(raw.relevance),
-      depth: clampUnit(raw.depth),
-      authenticity: clampUnit(raw.authenticity),
-      reasonCodes: [...new Set(raw.reasonCodes)],
+      category,
+      relevance,
+      depth,
+      authenticity,
+      reasonCodes,
     },
   }
 }
 
+export function inferCategory({ relevance, depth, authenticity, reasonCodes = [] }) {
+  if (reasonCodes.includes('INJECTION_DETECTED')) return 'injection'
+  if (reasonCodes.includes('COPY_PASTE')) return 'copy-paste'
+  if (reasonCodes.includes('OFF_TOPIC') || relevance < 0.3) return 'off-topic'
+  const mean = (clampUnit(relevance) + clampUnit(depth) + clampUnit(authenticity)) / 3
+  if (mean >= 0.8) return 'strong'
+  if (mean >= 0.45) return 'adequate'
+  return 'thin'
+}
+
 /**
- * Deterministically combines structural score (0..1) and validated semantic output.
+ * Maps categorical judge result to verdict and multiplier.
+ * thin -> floor (0.8), adequate -> 1.0, strong -> ceiling (1.2);
+ * off-topic / copy-paste / injection -> needs-revision with 0 reward.
+ */
+export function resolveCategoryOutcome({
+  category,
+  floor = DEFAULT_FLOOR,
+  ceiling = DEFAULT_CEILING,
+} = {}) {
+  const safeFloor = clamp(floor, 0.1, 1)
+  const safeCeiling = clamp(ceiling, safeFloor, 2)
+
+  switch (category) {
+    case 'thin':
+      return { verdict: 'accepted', qualityMul: safeFloor }
+    case 'adequate':
+      return { verdict: 'accepted', qualityMul: 1 }
+    case 'strong':
+      return { verdict: 'accepted', qualityMul: safeCeiling }
+    case 'off-topic':
+    case 'copy-paste':
+    case 'injection':
+      return { verdict: 'needs-revision', qualityMul: 0 }
+    default:
+      return { verdict: 'needs-revision', qualityMul: 0 }
+  }
+}
+
+/**
+ * Deterministic categorical combination (preserves structural score for diagnostics/metadata).
  */
 export function combineScores({
-  structuralScore,
+  structuralScore = 0,
   semanticOutput,
-  structuralWeight = 0.7,
-  semanticWeight = 0.3,
 } = {}) {
   const validation = validateJudgeOutput(semanticOutput)
   if (!validation.valid) {
     return { ok: false, error: validation.error }
   }
   const sScore = clampUnit(structuralScore)
-  const { relevance, depth, authenticity } = validation.value
+  const { relevance, depth, authenticity, category, reasonCodes } = validation.value
   const semScore = clampUnit((relevance + depth + authenticity) / 3)
-  const wStruct = Math.max(0, Number.isFinite(Number(structuralWeight)) ? Number(structuralWeight) : 0.7)
-  const wSem = Math.max(0, Number.isFinite(Number(semanticWeight)) ? Number(semanticWeight) : 0.3)
-  const totalWeight = wStruct + wSem || 1
-  const combinedScore = clampUnit((sScore * wStruct + semScore * wSem) / totalWeight)
 
   return {
     ok: true,
+    category,
     structuralScore: Math.round(sScore * 10000) / 10000,
     semanticScore: Math.round(semScore * 10000) / 10000,
-    combinedScore: Math.round(combinedScore * 10000) / 10000,
-    reasonCodes: validation.value.reasonCodes,
+    reasonCodes,
   }
 }
 
 /**
- * Maps a 0..1 combined score to [floor, ceiling] (default 0.8..1.2), clamped.
- */
-export function computeQualityMultiplier({
-  combinedScore,
-  floor = DEFAULT_FLOOR,
-  ceiling = DEFAULT_CEILING,
-} = {}) {
-  const safeFloor = clamp(floor, 0.1, 1)
-  const safeCeiling = clamp(ceiling, safeFloor, 2)
-  const score = clampUnit(combinedScore)
-  const raw = safeFloor + score * (safeCeiling - safeFloor)
-  return Math.round(clamp(raw, safeFloor, safeCeiling) * 10000) / 10000
-}
-
-/**
- * Pure reward computation with guaranteed fallback equal to today's rewards.
+ * Pure reward computation with categorical ALG-13 table and exact fallback.
  * UNWIRED: not called by client or server progression paths.
  */
 export function evaluateJudgeReward({
@@ -148,52 +189,49 @@ export function evaluateJudgeReward({
   semanticOutput = null,
   floor = DEFAULT_FLOOR,
   ceiling = DEFAULT_CEILING,
-  structuralWeight = 0.7,
-  semanticWeight = 0.3,
 } = {}) {
   const baselineXp = scaleXpBaseline(baseXp, difficulty)
   const sScore = clampUnit(structuralScore)
 
   if (!semanticOutput) {
     return {
+      verdict: 'accepted',
       xp: baselineXp,
       baselineXp,
       qualityMul: 1,
-      combinedScore: Math.round(sScore * 10000) / 10000,
+      structuralScore: Math.round(sScore * 10000) / 10000,
       fallback: true,
     }
   }
 
-  const combined = combineScores({
-    structuralScore: sScore,
-    semanticOutput,
-    structuralWeight,
-    semanticWeight,
-  })
-
+  const combined = combineScores({ structuralScore: sScore, semanticOutput })
   if (!combined.ok) {
     return {
+      verdict: 'accepted',
       xp: baselineXp,
       baselineXp,
       qualityMul: 1,
-      combinedScore: Math.round(sScore * 10000) / 10000,
+      structuralScore: Math.round(sScore * 10000) / 10000,
       fallback: true,
       fallbackReason: combined.error,
     }
   }
 
-  const qualityMul = computeQualityMultiplier({
-    combinedScore: combined.combinedScore,
+  const { verdict, qualityMul } = resolveCategoryOutcome({
+    category: combined.category,
     floor,
     ceiling,
   })
-  const xp = Math.round(baselineXp * qualityMul)
+  const xp = verdict === 'accepted' ? Math.round(baselineXp * qualityMul) : 0
 
   return {
+    verdict,
+    category: combined.category,
     xp,
     baselineXp,
     qualityMul,
-    combinedScore: combined.combinedScore,
+    structuralScore: combined.structuralScore,
+    semanticScore: combined.semanticScore,
     fallback: false,
     reasonCodes: combined.reasonCodes,
   }
