@@ -11,6 +11,7 @@ import { search } from './coach/retriever.js'
 import { getProvider } from './coach/provider.js'
 import { handleAuthRoute } from './modules/auth/routes.js'
 import { handleSaveRoute } from './modules/save/routes.js'
+import { handleCommitmentRoute } from './modules/commitments/routes.js'
 import { asClock, systemClock } from './platform/clock.js'
 import { validateLoadedState } from '@/services/progression/engine'
 import { EVIDENCE_TYPES } from '@/data/requirements/schemaV1'
@@ -668,139 +669,7 @@ export function createApp({
       return send(res, 500, { error: 'server-error' })
     }
   }
-  const handleCommitmentApi = async (req, res, url) => {
-    const collectionRoute = url.pathname === '/api/commitments'
-    const actionMatch = /^\/api\/commitments\/([^/]+)\/(extend|complete|abandon|recover)$/.exec(url.pathname)
-    if (!collectionRoute && !actionMatch) return send(res, 404, { error: 'not-found' })
 
-    const isRead = collectionRoute && req.method === 'GET'
-    const allowedMethods = collectionRoute ? ['GET', 'POST'] : ['POST']
-    if (!allowedMethods.includes(req.method)) {
-      res.setHeader('allow', allowedMethods.join(', '))
-      return send(res, 405, { error: 'method-not-allowed' })
-    }
-
-    const user = userFromAuth(db, req.headers.authorization)
-    if (!user) return send(res, 401, { error: 'unauthorized' })
-    if (!user.verifiedAt) return send(res, 403, { error: 'email-not-verified' })
-
-    const retryAt = commitmentRateLimit(isRead, user.userId, req.socket.remoteAddress)
-    if (retryAt) {
-      res.setHeader('retry-after', String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))))
-      return send(res, 429, { error: 'rate-limited' })
-    }
-
-    const sendServiceError = (result) => {
-      const status = COMMITMENT_ERROR_STATUS.get(result.error)
-      if (!status) return send(res, 500, { error: 'server-error' })
-      const body = { error: result.error }
-      if (result.commitment) body.commitment = publicCommitment(result.commitment)
-      return send(res, status, body)
-    }
-    const sendServiceResult = (result, successStatus) => {
-      if (!result || typeof result !== 'object') return send(res, 500, { error: 'server-error' })
-      if (result.ok !== true) return sendServiceError(result)
-      const body = { ok: true }
-      if (result.commitment) body.commitment = publicCommitment(result.commitment)
-      if (result.lateReport) body.lateReport = true
-      return send(res, successStatus, body)
-    }
-
-    if (isRead) {
-      const allowedQuery = new Set(['limit', 'cursor'])
-      for (const key of url.searchParams.keys()) {
-        if (!allowedQuery.has(key)) return send(res, 400, { error: 'invalid-request' })
-      }
-      if (url.searchParams.getAll('limit').length > 1 || url.searchParams.getAll('cursor').length > 1) {
-        return send(res, 400, { error: 'invalid-request' })
-      }
-      const rawLimit = url.searchParams.get('limit')
-      const limit = rawLimit === null ? 50 : Number(rawLimit)
-      const cursor = url.searchParams.get('cursor')
-      if ((rawLimit !== null && !/^(?:[1-9]|[1-4]\d|50)$/.test(rawLimit))
-        || !Number.isInteger(limit)
-        || limit < 1
-        || limit > 50
-        || (cursor !== null && (cursor.length === 0 || cursor.length > 512))) {
-        return send(res, 400, { error: 'invalid-request' })
-      }
-      const overview = getCommitmentOverview(db, { userId: user.userId, limit, cursor }, { clock: commitmentClock })
-      if (!overview || overview.ok === false) return sendServiceError(overview || {})
-      return send(res, 200, {
-        active: publicCommitment(overview.active),
-        history: overview.history.map((entry) => ({
-          commitment: publicCommitment(entry.commitment),
-          events: entry.events,
-          eventsTruncated: entry.eventsTruncated,
-        })),
-        nextCursor: overview.nextCursor,
-      })
-    }
-
-    const contentType = req.headers['content-type'] || ''
-    if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
-      return send(res, 415, { error: 'unsupported-content-type' })
-    }
-    const body = await readJson(req, COMMITMENT_MAX_BODY)
-    const idempotencyKey = req.headers['idempotency-key']
-    if (!validIdempotencyKey(idempotencyKey)) return send(res, 400, { error: 'invalid-idempotency-key' })
-
-    const action = collectionRoute ? 'accept' : actionMatch[2]
-    let result
-    let successStatus = 200
-    if (action === 'accept' || action === 'recover') {
-      const keys = ['gateId', 'questId', 'durationHours', 'timeZone']
-      if (!exactKeys(body, keys)
-        || typeof body.gateId !== 'string'
-        || typeof body.questId !== 'string'
-        || ![24, 48, 72].includes(body.durationHours)
-        || typeof body.timeZone !== 'string') {
-        return send(res, 400, { error: 'invalid-request' })
-      }
-      const input = {
-        userId: user.userId,
-        gateId: body.gateId,
-        questId: body.questId,
-        durationHours: body.durationHours,
-        timeZone: body.timeZone,
-        idempotencyKey,
-      }
-      result = action === 'accept'
-        ? acceptCommitment(db, input, { clock: commitmentClock })
-        : validCommitmentId(actionMatch[1])
-          ? createRecoveryCommitment(db, {
-            ...input,
-            missedCommitmentId: actionMatch[1],
-          }, { clock: commitmentClock })
-          : null
-      if (!result) return send(res, 400, { error: 'invalid-commitment-id' })
-      successStatus = 201
-    } else {
-      if (!validCommitmentId(actionMatch[1])) return send(res, 400, { error: 'invalid-commitment-id' })
-      const commitmentId = actionMatch[1]
-      if (action === 'extend') {
-        if (!exactKeys(body, ['extensionHours'])
-          || !Number.isInteger(body.extensionHours)
-          || body.extensionHours < 1
-          || body.extensionHours > 24) {
-          return send(res, 400, { error: 'invalid-request' })
-        }
-        result = extendCommitment(db, {
-          userId: user.userId,
-          commitmentId,
-          extensionHours: body.extensionHours,
-          idempotencyKey,
-        }, { clock: commitmentClock })
-      } else {
-        if (!exactKeys(body, [])) return send(res, 400, { error: 'invalid-request' })
-        const input = { userId: user.userId, commitmentId, idempotencyKey }
-        result = action === 'complete'
-          ? recordCompletion(db, input, { clock: commitmentClock })
-          : abandonCommitment(db, input, { clock: commitmentClock })
-      }
-    }
-    return sendServiceResult(result, successStatus)
-  }
   const link = (page, token) => `${appUrl.replace(/\/$/, '')}/#/${page}?token=${token}`
   const mail = async (to, msg) => delivery.send({ to, ...msg })
   const deliveryInfo = (r = {}) => ({ provider: r.provider || delivery.kind || 'unknown', status: r.status || 'accepted', messageId: r.messageId || null })
@@ -824,7 +693,16 @@ export function createApp({
       if (url.pathname === '/api/semantic-analysis') return await handleSemanticAnalysis(req, res)
       if (url.pathname === '/api/semantic-advisory') return await handleSemanticAdvisory(req, res)
       if (url.pathname === '/api/commitments' || url.pathname.startsWith('/api/commitments/')) {
-        return await handleCommitmentApi(req, res, url)
+        return await handleCommitmentRoute({
+          req,
+          res,
+          url,
+          db,
+          clock: commitmentClock,
+          commitmentRateLimit,
+          readJson,
+          send,
+        })
       }
 
       const authHandled = await handleAuthRoute({
