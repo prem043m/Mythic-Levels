@@ -12,6 +12,7 @@ import { handleSaveRoute } from './modules/save/routes.js'
 import { handleCommitmentRoute } from './modules/commitments/routes.js'
 import { handleSemanticRoute } from './modules/semantic/routes.js'
 import { handleCoachRoute } from './modules/coach/routes.js'
+import { handleDevConsoleRoute } from './devconsole/routes.js'
 import { send } from './http/envelope.js'
 import { asClock, systemClock } from './platform/clock.js'
 import { createGeminiSemanticProvider } from './geminiSemanticProvider.js'
@@ -322,6 +323,21 @@ export function createApp({
     try {
       const url = new URL(req.url, 'http://x')
       const route = `${req.method} ${url.pathname}`
+
+      if (url.pathname === '/__dev' || url.pathname.startsWith('/__dev/')) {
+        const devHandled = await handleDevConsoleRoute({
+          req,
+          res,
+          url,
+          env: semanticLabEnv,
+          manifest: API_INDEX,
+          clock: commitmentClock,
+          readJson,
+          send,
+        })
+        if (devHandled !== false) return
+      }
+
       if (route === 'GET /' || route === 'GET /api') return send(res, 200, API_INDEX)
       if (!url.pathname.startsWith('/api/')) return serveStatic(staticDir, url.pathname, res)
       if (route === 'GET /api/health') return send(res, 200, { ok: true })

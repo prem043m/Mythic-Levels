@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mythic Levels · Developer Console v1</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #090a0f;
+      --card: #12141e;
+      --card-border: #232738;
+      --gold: #d4af37;
+      --gold-dim: #997d25;
+      --text: #e6e8f0;
+      --muted: #8b92a8;
+    }
+    body { background-color: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .gold-glow { text-shadow: 0 0 16px rgba(212,175,55,0.3); }
+    .card-panel { background-color: var(--card); border: 1px solid var(--card-border); }
+  </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+  <div class="max-w-6xl mx-auto space-y-6">
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-6 border-b border-gray-800">
+      <div>
+        <div class="flex items-center gap-3">
+          <span class="w-3 h-3 rounded-full bg-emerald-500 animate-pulse"></span>
+          <h1 class="text-xl md:text-2xl font-bold tracking-wider uppercase text-amber-300 gold-glow">Developer Console v1</h1>
+        </div>
+        <p class="text-xs text-gray-400 mt-1">Isolated Dev Database · Localhost Admin Only · Safe Mode</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xs px-2.5 py-1 rounded bg-amber-950 text-amber-200 border border-amber-800 font-mono">DEV_CONSOLE=1</span>
+        <span class="text-xs px-2.5 py-1 rounded bg-blue-950 text-blue-200 border border-blue-800 font-mono">LOCALHOST</span>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="flex flex-wrap gap-2 border-b border-gray-800 pb-3" id="tab-nav">
+      <button onclick="switchTab('endpoints')" id="btn-tab-endpoints" class="px-4 py-2 text-sm font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40">1. Endpoint Explorer</button>
+      <button onclick="switchTab('sessions')" id="btn-tab-sessions" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">2. Session Picker</button>
+      <button onclick="switchTab('scenarios')" id="btn-tab-scenarios" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">3. Scenario Runner</button>
+      <button onclick="switchTab('health')" id="btn-tab-health" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">4. Health & Flags</button>
+      <button onclick="switchTab('checklist')" id="btn-tab-checklist" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">5. Manual Checklist</button>
+    </nav>
+
+    <!-- TAB 1: Endpoint Explorer -->
+    <section id="tab-endpoints" class="space-y-4">
+      <div class="card-panel p-6 rounded-xl space-y-4">
+        <div class="flex justify-between items-center">
+          <h2 class="text-lg font-semibold text-gray-200">API Endpoint Explorer</h2>
+          <span class="text-xs text-gray-400" id="token-badge">No session selected</span>
+        </div>
+        <p class="text-sm text-gray-400">Inspect routes, test live payloads against the isolated dev instance, and copy curl commands.</p>
+        <div id="endpoint-list" class="space-y-3">
+          <p class="text-sm text-gray-500">Loading endpoints from manifest...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Session Picker -->
+    <section id="tab-sessions" class="space-y-4 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-4">
+        <div class="flex justify-between items-center">
+          <h2 class="text-lg font-semibold text-gray-200">Dev Session Picker</h2>
+          <button onclick="createTestSession()" class="px-3 py-1.5 text-xs bg-amber-600 hover:bg-amber-500 text-black font-semibold rounded shadow transition">Create Test Account</button>
+        </div>
+        <p class="text-sm text-gray-400">Manage isolated accounts in the development database for rapid endpoint testing.</p>
+        <div id="session-list" class="space-y-2">
+          <p class="text-sm text-gray-500">Loading accounts...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Scenario Runner -->
+    <section id="tab-scenarios" class="space-y-4 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-4">
+        <h2 class="text-lg font-semibold text-gray-200">Automated Starter Scenarios</h2>
+        <p class="text-sm text-gray-400">Run multi-step workflow verification against the dev server with live PASS / FAIL reporting.</p>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
+            <h3 class="font-medium text-amber-300">Auth Happy Path</h3>
+            <p class="text-xs text-gray-400">Register -> Verify -> Issue Token -> Fetch /api/me -> Revoke / Logout</p>
+            <button onclick="runScenario('auth-happy-path')" class="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded">Run Scenario</button>
+            <div id="res-auth-happy-path" class="text-xs space-y-1 mt-2"></div>
+          </div>
+          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
+            <h3 class="font-medium text-amber-300">Auth Negative Controls</h3>
+            <p class="text-xs text-gray-400">Wrong password rejection -> Unverified email coach gate</p>
+            <button onclick="runScenario('auth-negative-controls')" class="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded">Run Scenario</button>
+            <div id="res-auth-negative-controls" class="text-xs space-y-1 mt-2"></div>
+          </div>
+          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
+            <h3 class="font-medium text-amber-300">Commitment Lifecycle</h3>
+            <p class="text-xs text-gray-400">Accept -> Extend -> Complete ; Abandon (no-shame) -> Recover</p>
+            <button onclick="runScenario('commitment-lifecycle')" class="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded">Run Scenario</button>
+            <div id="res-commitment-lifecycle" class="text-xs space-y-1 mt-2"></div>
+          </div>
+          <div class="p-4 rounded-lg bg-gray-900 border border-gray-800 space-y-3">
+            <h3 class="font-medium text-amber-300">Negative Control Check</h3>
+            <p class="text-xs text-gray-400">Verifies that a failing step correctly yields overall FAIL</p>
+            <button onclick="runScenario('negative-control-failure')" class="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded">Test Negative Control</button>
+            <div id="res-negative-control-failure" class="text-xs space-y-1 mt-2"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Health & Diagnostics -->
+    <section id="tab-health" class="space-y-4 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-4">
+        <h2 class="text-lg font-semibold text-gray-200">Server Health & Config Flags</h2>
+        <div id="health-details" class="space-y-2 text-sm text-gray-300">
+          <p class="text-gray-500">Loading health data...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Manual Checklist -->
+    <section id="tab-checklist" class="space-y-4 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-4">
+        <h2 class="text-lg font-semibold text-gray-200">Manual QA Checklist</h2>
+        <p class="text-sm text-gray-400">Persisted QA audit items for non-automatable verification steps (WCAG, delivery, human tone review).</p>
+        <div id="checklist-items" class="space-y-3">
+          <p class="text-sm text-gray-500">Loading checklist items...</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let activeToken = localStorage.getItem('mythic_dev_token') || '';
+    let endpoints = [];
+
+    function switchTab(tabId) {
+      ['endpoints', 'sessions', 'scenarios', 'health', 'checklist'].forEach(t => {
+        document.getElementById('tab-' + t).classList.add('hidden');
+        const b = document.getElementById('btn-tab-' + t);
+        b.className = 'px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400';
+      });
+      document.getElementById('tab-' + tabId).classList.remove('hidden');
+      document.getElementById('btn-tab-' + tabId).className = 'px-4 py-2 text-sm font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      if (tabId === 'endpoints') loadEndpoints();
+      if (tabId === 'sessions') loadSessions();
+      if (tabId === 'health') loadHealth();
+      if (tabId === 'checklist') loadChecklist();
+    }
+
+    async function loadEndpoints() {
+      try {
+        const res = await fetch('/__dev/api/manifest');
+        const data = await res.json();
+        endpoints = data.endpoints || [];
+        const container = document.getElementById('endpoint-list');
+        container.innerHTML = endpoints.map(e => `
+          <div class="p-3 rounded-lg bg-gray-900 border border-gray-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-mono font-bold px-2 py-0.5 rounded ${e.method === 'GET' ? 'bg-blue-900 text-blue-200' : e.method === 'POST' ? 'bg-emerald-900 text-emerald-200' : 'bg-amber-900 text-amber-200'}">${e.method}</span>
+                <span class="font-mono text-sm text-gray-200">${e.path}</span>
+                <span class="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 font-mono">${e.access}</span>
+              </div>
+              <p class="text-xs text-gray-400">${e.description || ''}</p>
+            </div>
+            <button onclick="copyCurl('${e.method}', '${e.path}')" class="text-xs px-2 py-1 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded font-mono">Copy curl</button>
+          </div>
+        `).join('');
+      } catch (err) {
+        document.getElementById('endpoint-list').innerHTML = '<p class="text-red-400 text-sm">Failed to load manifest.</p>';
+      }
+    }
+
+    function copyCurl(method, path) {
+      const authHeader = activeToken ? `-H "Authorization: Bearer ${activeToken}" ` : '';
+      const cmd = `curl -X ${method} http://localhost:8787${path} ${authHeader}-H "Content-Type: application/json"`;
+      navigator.clipboard.writeText(cmd);
+      alert('Copied curl command to clipboard');
+    }
+
+    async function loadSessions() {
+      try {
+        const res = await fetch('/__dev/api/sessions');
+        const data = await res.json();
+        const container = document.getElementById('session-list');
+        if (!data.sessions || data.sessions.length === 0) {
+          container.innerHTML = '<p class="text-sm text-gray-500">No test sessions created yet. Click "Create Test Account" above.</p>';
+          return;
+        }
+        container.innerHTML = data.sessions.map(s => `
+          <div class="p-3 rounded-lg bg-gray-900 border border-gray-800 flex justify-between items-center">
+            <div>
+              <p class="text-sm font-semibold text-gray-200">${s.username} (${s.email})</p>
+              <p class="text-xs text-gray-400 font-mono">Token: ${s.token.slice(0, 16)}...</p>
+            </div>
+            <button onclick="selectSession('${s.token}', '${s.username}')" class="text-xs px-3 py-1 bg-amber-600 hover:bg-amber-500 text-black font-semibold rounded">
+              ${activeToken === s.token ? 'Active' : 'Select'}
+            </button>
+          </div>
+        `).join('');
+      } catch (err) {
+        document.getElementById('session-list').innerHTML = '<p class="text-red-400 text-sm">Failed to load sessions.</p>';
+      }
+    }
+
+    async function createTestSession() {
+      const res = await fetch('/__dev/api/sessions', { method: 'POST' });
+      const data = await res.json();
+      if (data.token) {
+        selectSession(data.token, data.username);
+        loadSessions();
+      }
+    }
+
+    function selectSession(token, username) {
+      activeToken = token;
+      localStorage.setItem('mythic_dev_token', token);
+      document.getElementById('token-badge').textContent = 'Active: ' + username;
+      loadSessions();
+    }
+
+    async function runScenario(scenarioId) {
+      const target = document.getElementById('res-' + scenarioId);
+      target.innerHTML = '<p class="text-amber-400">Running scenario...</p>';
+      try {
+        const res = await fetch('/__dev/api/run-scenario', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scenarioId }),
+        });
+        const data = await res.json();
+        target.innerHTML = `
+          <div class="p-2 rounded bg-black/40 border border-gray-800 space-y-1">
+            <div class="flex justify-between items-center font-bold ${data.status === 'PASS' ? 'text-emerald-400' : 'text-rose-400'}">
+              <span>Overall: ${data.status}</span>
+              <span class="text-gray-400 font-normal">${data.durationMs}ms</span>
+            </div>
+            ${data.steps.map(s => `
+              <div class="flex justify-between text-xs">
+                <span class="text-gray-300">${s.name}</span>
+                <span class="${s.status === 'PASS' ? 'text-emerald-400' : 'text-rose-400'} font-semibold">${s.status}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } catch (err) {
+        target.innerHTML = '<p class="text-rose-400">Scenario execution failed.</p>';
+      }
+    }
+
+    async function loadHealth() {
+      try {
+        const res = await fetch('/__dev/api/health');
+        const d = await res.json();
+        document.getElementById('health-details').innerHTML = `
+          <div class="grid grid-cols-2 gap-4">
+            <div class="p-3 rounded bg-gray-900 border border-gray-800">
+              <span class="text-xs text-gray-500 uppercase">Dev Database</span>
+              <p class="font-mono text-sm text-gray-200">${d.database || ':memory:'}</p>
+            </div>
+            <div class="p-3 rounded bg-gray-900 border border-gray-800">
+              <span class="text-xs text-gray-500 uppercase">Migrations Applied</span>
+              <p class="font-mono text-sm text-emerald-400">${d.migrationsApplied || 0}</p>
+            </div>
+            <div class="p-3 rounded bg-gray-900 border border-gray-800">
+              <span class="text-xs text-gray-500 uppercase">Gemini Semantic Provider</span>
+              <p class="font-mono text-sm ${d.geminiConfigured ? 'text-emerald-400' : 'text-amber-400'}">${d.geminiConfigured ? 'Configured (' + d.geminiModel + ')' : 'Not Configured'}</p>
+            </div>
+            <div class="p-3 rounded bg-gray-900 border border-gray-800">
+              <span class="text-xs text-gray-500 uppercase">Email Transport</span>
+              <p class="font-mono text-sm text-gray-200">${d.emailTransport || 'Console / Test'}</p>
+            </div>
+          </div>
+        `;
+      } catch (err) {
+        document.getElementById('health-details').innerHTML = '<p class="text-rose-400">Failed to load health status.</p>';
+      }
+    }
+
+    async function loadChecklist() {
+      try {
+        const res = await fetch('/__dev/api/checklist');
+        const data = await res.json();
+        const container = document.getElementById('checklist-items');
+        container.innerHTML = (data.items || []).map(item => `
+          <div class="p-3 rounded-lg bg-gray-900 border border-gray-800 flex items-start gap-3">
+            <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleChecklistItem('${item.id}', this.checked)" class="mt-1 h-4 w-4 rounded border-gray-700 bg-gray-800 text-amber-500 focus:ring-amber-500">
+            <div class="space-y-0.5 flex-1">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold px-2 py-0.5 rounded bg-gray-800 text-amber-300 font-mono">${item.category}</span>
+                <span class="text-sm font-medium text-gray-200 ${item.checked ? 'line-through text-gray-500' : ''}">${item.title}</span>
+              </div>
+              <p class="text-xs text-gray-400">${item.description}</p>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        document.getElementById('checklist-items').innerHTML = '<p class="text-rose-400">Failed to load checklist.</p>';
+      }
+    }
+
+    async function toggleChecklistItem(id, checked) {
+      await fetch('/__dev/api/checklist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, checked }),
+      });
+      loadChecklist();
+    }
+
+    loadEndpoints();
+  </script>
+</body>
+</html>
