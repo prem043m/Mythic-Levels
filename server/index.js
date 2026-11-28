@@ -7,12 +7,11 @@ import { registerUser, verifyUser, issueToken, userFromAuth, revoke, createEmail
 import { requireOtpVerifierSecret, resolveSessionTtlSeconds } from './securityConfig.js'
 import { createEmailProvider, assertEmailConfig, EmailDeliveryError } from './emailService.js'
 import * as tpl from './emailTemplates.js'
-import { search } from './coach/retriever.js'
-import { getProvider } from './coach/provider.js'
 import { handleAuthRoute } from './modules/auth/routes.js'
 import { handleSaveRoute } from './modules/save/routes.js'
 import { handleCommitmentRoute } from './modules/commitments/routes.js'
 import { handleSemanticRoute } from './modules/semantic/routes.js'
+import { handleCoachRoute } from './modules/coach/routes.js'
 import { send } from './http/envelope.js'
 import { asClock, systemClock } from './platform/clock.js'
 import { createGeminiSemanticProvider } from './geminiSemanticProvider.js'
@@ -387,14 +386,15 @@ export function createApp({
         send,
       })
       if (saveHandled !== false) return
-      if (route === 'POST /api/coach') {
-        if (!user.verifiedAt) return send(res, 403, { error: 'email-not-verified' })
-        const { question, gateId } = await readJson(req)
-        const q = String(question || '').trim().slice(0, 500)
-        if (q.length < 3) return send(res, 400, { error: 'question-too-short' })
-        const provider = getProvider()
-        return send(res, 200, { ...(await provider.answer({ question: q, passages: search(q, { gateId }), context: { gateId } })), provider: provider.name })
-      }
+      const coachHandled = await handleCoachRoute({
+        req,
+        res,
+        route,
+        user,
+        readJson,
+        send,
+      })
+      if (coachHandled !== false) return
       return send(res, 404, { error: 'not-found' })
     } catch (error) {
       if (req.aborted || res.destroyed) return
