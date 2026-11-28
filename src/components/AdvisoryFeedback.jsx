@@ -1,10 +1,13 @@
+import { Link } from 'react-router-dom'
 import ExceptionNotice from '@/components/ExceptionNotice'
+import { SEMANTIC_STATUS_COPY } from '@/services/evaluation/advisory'
 
 /**
  * Renders non-binding, authored-message advisory feedback after a stage submission.
+ * Maps Section 5 semantic status codes to authored copy and next actions.
  * Never shows raw model text and never affects acceptance, XP, or mastery.
  */
-export default function AdvisoryFeedback({ state }) {
+export default function AdvisoryFeedback({ state, onRetry }) {
   if (!state || state.status === 'idle') return null
 
   if (state.status === 'loading') {
@@ -16,12 +19,29 @@ export default function AdvisoryFeedback({ state }) {
   }
 
   if (state.status === 'error') {
+    const meta = SEMANTIC_STATUS_COPY[state.code] || {
+      message: 'Scored without the semantic check.',
+      actionLabel: null,
+      actionTo: null,
+    }
     return (
-      <ExceptionNotice
-        className="mt-2"
-        code={state.code}
-        message="Scored without the semantic check."
-      />
+      <div className="mt-2 space-y-1.5">
+        <ExceptionNotice code={state.code} message={meta.message} />
+        {meta.actionTo && (
+          <Link to={meta.actionTo} className="inline-flex min-h-[44px] items-center text-xs underline text-cosmic">
+            {meta.actionLabel}
+          </Link>
+        )}
+        {meta.actionType === 'retry' && typeof onRetry === 'function' && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex min-h-[44px] items-center rounded border border-cosmic/40 px-3 py-1 text-xs text-cosmic hover:bg-cosmic/10"
+          >
+            {meta.actionLabel}
+          </button>
+        )}
+      </div>
     )
   }
 

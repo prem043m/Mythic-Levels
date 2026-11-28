@@ -101,12 +101,16 @@ describe('WP3 Semantic Advisory Proofs (B7)', () => {
       fetchImpl: badFetch,
     })
     expect(res.ok).toBe(false)
-    expect(res.code).toBe('SEMANTIC_DISABLED')
-    expect(getExceptions().at(-1)?.code).toBe('SEMANTIC_DISABLED')
+    expect(res.code).toBe('SEMANTIC_NOT_CONFIGURED')
+    expect(getExceptions().at(-1)?.code).toBe('SEMANTIC_NOT_CONFIGURED')
 
-    render(<AdvisoryFeedback state={{ status: 'error', code: res.code }} />)
-    expect(screen.getByText(/Scored without the semantic check\./i)).toBeInTheDocument()
-    expect(screen.getByText(/\(SEMANTIC_DISABLED\)/)).toBeInTheDocument()
+    render(
+      <MemoryRouter>
+        <AdvisoryFeedback state={{ status: 'error', code: res.code }} />
+      </MemoryRouter>
+    )
+    expect(screen.getByText(/isn't set up on this server/i)).toBeInTheDocument()
+    expect(screen.getByText(/\(SEMANTIC_NOT_CONFIGURED\)/)).toBeInTheDocument()
 
     // Negative control: malformed JSON payload triggers SEMANTIC_MALFORMED
     const malformedFetch = vi.fn().mockResolvedValue({

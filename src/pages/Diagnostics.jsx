@@ -11,7 +11,7 @@ import {
   subscribeExceptions,
 } from '@/proof/exceptions'
 import { ROUTES } from '@/config/routes'
-import { getAuth } from '@/services/api/client'
+import { api, getAuth } from '@/services/api/client'
 import ExceptionNotice from '@/components/ExceptionNotice'
 
 const STATUS_BADGE = {
@@ -48,9 +48,15 @@ export default function Diagnostics() {
   const [exceptions, setExceptions] = useState(() => getExceptions())
   const [checkResults, setCheckResults] = useState({})
   const [semanticNote, setSemanticNote] = useState(null)
+  const [semanticStatus, setSemanticStatus] = useState(null)
   const [testingSemantic, setTestingSemantic] = useState(false)
 
   useEffect(() => subscribeExceptions((next) => setExceptions([...next])), [])
+
+  const checkSemanticStatus = async () => {
+    const r = await api.semanticStatus()
+    setSemanticStatus(r)
+  }
 
   const runLocalChecks = () => {
     const next = {}
@@ -135,11 +141,28 @@ export default function Diagnostics() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Btn onClick={runLocalChecks}>Run checks</Btn>
+          <Btn variant="ghost" onClick={checkSemanticStatus}>Check semantic status</Btn>
           <Btn variant="ghost" onClick={testSemantic} disabled={testingSemantic}>
             {testingSemantic ? 'Testing semantic…' : 'Test semantic'}
           </Btn>
         </div>
       </div>
+
+      {semanticStatus && (
+        <Panel>
+          <H>Semantic provider status</H>
+          {semanticStatus.ok ? (
+            <div className="text-xs space-y-1 text-muted">
+              <p>
+                Configured: <span className="text-ink font-semibold">{semanticStatus.configured ? 'Yes' : 'No (configure the Gemini key in server .env)'}</span> · Model: <span className="font-mono text-ink">{semanticStatus.model}</span>
+              </p>
+              {semanticStatus.requestId && <p>Request ID: <span className="font-mono">{semanticStatus.requestId}</span></p>}
+            </div>
+          ) : (
+            <ExceptionNotice code={semanticStatus.error || EXCEPTION_CODES.SEMANTIC_PROVIDER_ERROR} message="Could not read semantic status." />
+          )}
+        </Panel>
+      )}
 
       {semanticNote?.code && <ExceptionNotice code={semanticNote.code} message={semanticNote.message} />}
       {semanticNote?.ok && (
@@ -227,6 +250,7 @@ export default function Diagnostics() {
                   <span className="font-mono text-ancient">{ex.feature}</span> ·{' '}
                   <span className="font-mono text-ember">{ex.code}</span> ·{' '}
                   <span className="text-muted">{ex.severity}</span>
+                  {ex.requestId && <> · <span className="font-mono text-muted">req:{ex.requestId}</span></>}
                 </span>
                 <span className="text-muted">{ex.at}</span>
               </li>

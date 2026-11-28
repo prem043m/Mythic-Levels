@@ -64,11 +64,35 @@ const API_INDEX = {
     { method: 'POST', path: '/api/commitments/:id/complete', access: 'verified-bearer', description: 'Report commitment completion.' },
     { method: 'POST', path: '/api/commitments/:id/abandon', access: 'verified-bearer', description: 'Abandon an active commitment.' },
     { method: 'POST', path: '/api/commitments/:id/recover', access: 'verified-bearer', description: 'Accept a recovery commitment.' },
+    { method: 'GET', path: '/api/semantic/status', access: 'public', description: 'Check semantic provider configuration status.' },
+    { method: 'POST', path: '/api/semantic-advisory', access: 'public', description: 'Get non-binding advisory semantic feedback.' },
+    { method: 'POST', path: '/api/semantic-analysis', access: 'verified-bearer', description: 'Developer-only semantic evaluation lab.' },
   ],
 }
 
+const toEnvelopeCode = (code) => String(code || 'UNKNOWN').toUpperCase().replace(/[^A-Z0-9]+/g, '_')
+const neutralErrorMessage = (code) => ({
+  unauthorized: 'Please sign in to continue.',
+  forbidden: 'You do not have access to this action.',
+  'rate-limited': 'Too many requests. Please wait a moment and try again.',
+  'too-many-attempts': 'Too many attempts. Please wait a moment and try again.',
+  'invalid-request': 'Please check your input and try again.',
+  'server-error': 'Something went wrong on the server.',
+}[code] || 'The request could not be completed.')
+
 const send = (res, status, body) => {
-  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  const requestId = res._requestId || crypto.randomUUID()
+  const headers = {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+    'x-request-id': requestId,
+  }
+  if (status === 429) headers['retry-after'] = '60'
+  if (status >= 400 && body && typeof body === 'object' && typeof body.error === 'string') {
+    headers['x-error-code'] = toEnvelopeCode(body.error)
+    headers['x-error-message'] = neutralErrorMessage(body.error)
+  }
+  res.writeHead(status, headers)
   res.end(JSON.stringify(body))
 }
 const requestError = (status, code) => Object.assign(new Error(code), { status, code, requestError: true })
@@ -493,18 +517,49 @@ export function createApp({
       semanticInFlight.delete(userKey)
     }
   }
+  const handleSemanticStatus = async (req, res) => {
+    if (req.method !== 'GET') {
+      res.setHeader('allow', 'GET')
+      return send(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.', requestId: res._requestId } })
+    }
+    if (req.headers.authorization) {
+      const user = userFromAuth(db, req.headers.authorization)
+      if (!user) {
+        return send(res, 401, { error: { code: 'SEMANTIC_SESSION_EXPIRED', message: 'Please sign in again to use the semantic check.', requestId: res._requestId } })
+      }
+    }
+    const configured = Boolean(typeof semanticLabEnv.GEMINI_API_KEY === 'string' && semanticLabEnv.GEMINI_API_KEY.trim())
+    const model = safeModelName(
+      typeof semanticLabEnv.GEMINI_MODEL === 'string' && semanticLabEnv.GEMINI_MODEL.trim()
+        ? semanticLabEnv.GEMINI_MODEL.trim()
+        : 'gemini-3.5-flash-lite'
+    )
+    return send(res, 200, {
+      configured,
+      consent: null,
+      model,
+      lastOutcome: null,
+    })
+  }
   const handleSemanticAdvisory = async (req, res) => {
+    const reqId = res._requestId
     if (req.method !== 'POST') {
       res.setHeader('allow', 'POST')
-      return send(res, 405, { error: 'method-not-allowed' })
+      return send(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.', requestId: reqId } })
+    }
+    if (req.headers.authorization) {
+      const user = userFromAuth(db, req.headers.authorization)
+      if (!user) {
+        return send(res, 401, { error: { code: 'SEMANTIC_SESSION_EXPIRED', message: 'Please sign in again to use the semantic check.', requestId: reqId } })
+      }
     }
     const contentType = req.headers['content-type'] || ''
     if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
-      return send(res, 415, { error: 'unsupported-content-type' })
+      return send(res, 415, { error: { code: 'UNSUPPORTED_CONTENT_TYPE', message: 'Unsupported content type.', requestId: reqId } })
     }
     const ipKey = req.socket.remoteAddress || 'unknown'
     if (semanticRateLimited(ipKey, ipKey)) {
-      return send(res, 429, { error: 'rate-limited' })
+      return send(res, 429, { error: { code: 'SEMANTIC_RATE_LIMITED', message: "You've used today's semantic checks.", requestId: reqId } })
     }
 
     let controller
@@ -564,10 +619,15 @@ export function createApp({
         if (req.aborted || res.destroyed) return
         const code = error instanceof GeminiSemanticProviderError ? error.code : error?.code
         if (timedOut || code === 'TIMEOUT' || (code === 'CANCELLED' && controller.signal.aborted)) {
-          return send(res, 504, { error: 'provider-timeout' })
+          return send(res, 504, { error: { code: 'SEMANTIC_TIMEOUT', message: 'The semantic check took too long. Scored by keywords.', requestId: reqId } })
         }
-        if (code === 'INVALID_RESPONSE') return send(res, 502, { error: 'invalid-provider-output' })
-        return send(res, 503, { error: 'provider-unavailable' })
+        if (code === 'INVALID_RESPONSE') {
+          return send(res, 502, { error: { code: 'SEMANTIC_MALFORMED', message: "The semantic check couldn't finish. Scored by keywords.", requestId: reqId } })
+        }
+        if (code === 'CONFIGURATION') {
+          return send(res, 503, { error: { code: 'SEMANTIC_NOT_CONFIGURED', message: "The semantic check isn't set up on this server.", requestId: reqId } })
+        }
+        return send(res, 503, { error: { code: 'SEMANTIC_PROVIDER_ERROR', message: "The semantic check couldn't finish. Scored by keywords.", requestId: reqId } })
       } finally {
         clearTimeout(timeout)
         req.removeListener('aborted', abortForDisconnect)
@@ -575,7 +635,9 @@ export function createApp({
       }
 
       const validation = normalizeSemanticOutput(raw, input)
-      if (!validation.valid) return send(res, 502, { error: 'invalid-provider-output' })
+      if (!validation.valid) {
+        return send(res, 502, { error: { code: 'SEMANTIC_MALFORMED', message: "The semantic check couldn't finish. Scored by keywords.", requestId: reqId } })
+      }
 
       const actionStatus = validation.value.action.status
       const evidenceCount = validation.value.action.evidence.length
@@ -748,12 +810,14 @@ export function createApp({
   const STATUS = { 'invalid-credentials': 401, 'username-taken': 409, 'email-taken': 409 }
 
   return async (req, res) => {
+    res._requestId = crypto.randomUUID()
     try {
       const url = new URL(req.url, 'http://x')
       const route = `${req.method} ${url.pathname}`
       if (route === 'GET /' || route === 'GET /api') return send(res, 200, API_INDEX)
       if (!url.pathname.startsWith('/api/')) return serveStatic(staticDir, url.pathname, res)
       if (route === 'GET /api/health') return send(res, 200, { ok: true })
+      if (url.pathname === '/api/semantic/status') return await handleSemanticStatus(req, res)
       if (url.pathname === '/api/semantic-analysis') return await handleSemanticAnalysis(req, res)
       if (url.pathname === '/api/semantic-advisory') return await handleSemanticAdvisory(req, res)
       if (url.pathname === '/api/commitments' || url.pathname.startsWith('/api/commitments/')) {

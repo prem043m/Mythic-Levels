@@ -103,12 +103,17 @@ async function request(method, path, body, { headers: extraHeaders = {}, include
   const metadata = includeResponseMetadata
     ? { status: res.status, ...(retryAfter === null ? {} : { retryAfter }) }
     : {}
+  const errCode = typeof data.error === 'string'
+    ? data.error
+    : data.error?.code || data.errorEnvelope?.code || 'error'
+  const requestId = data.error?.requestId || data.errorEnvelope?.requestId || res.headers?.get?.('x-request-id') || null
   return res.ok
-    ? { ok: true, ...data, ...metadata }
-    : { ...data, ok: false, status: res.status, ...(retryAfter === null ? {} : { retryAfter }), error: data.error || 'error' }
+    ? { ok: true, ...data, ...metadata, ...(requestId ? { requestId } : {}) }
+    : { ...data, ok: false, status: res.status, ...(retryAfter === null ? {} : { retryAfter }), error: errCode, ...(requestId ? { requestId } : {}) }
 }
 
 export const api = {
+  health: () => request('GET', '/health'),
   auth: (mode, username, password, email) => request('POST', `/auth/${mode}`, { username, password, email }),
   me: () => request('GET', '/me'),
   verify: (token) => request('POST', '/auth/verify', { token }),
@@ -121,6 +126,9 @@ export const api = {
   getSave: () => request('GET', '/save'),
   putSave: (state, baseRevision, force = false) => request('PUT', '/save', { state, baseRevision, force, deviceId: getDeviceId() }),
   coach: (question, gateId) => request('POST', '/coach', { question, gateId }),
+  semanticStatus: () => request('GET', '/semantic/status'),
+  semanticAdvisory: (payload) => request('POST', '/semantic-advisory', payload),
+  semanticAnalysis: (payload) => request('POST', '/semantic-analysis', payload),
   getCommitmentOverview: (options = {}) => request('GET', commitmentOverviewPath(options), undefined, { includeResponseMetadata: true }),
   acceptCommitment: (payload, idempotencyKey) => {
     validateStagePayload(payload)

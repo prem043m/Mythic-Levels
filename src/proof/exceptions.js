@@ -1,5 +1,11 @@
 export const EXCEPTION_CODES = Object.freeze({
   SEMANTIC_UNAVAILABLE: 'SEMANTIC_UNAVAILABLE',
+  SEMANTIC_CONSENT_OFF: 'SEMANTIC_CONSENT_OFF',
+  SEMANTIC_NOT_CONFIGURED: 'SEMANTIC_NOT_CONFIGURED',
+  SEMANTIC_SESSION_EXPIRED: 'SEMANTIC_SESSION_EXPIRED',
+  SEMANTIC_RATE_LIMITED: 'SEMANTIC_RATE_LIMITED',
+  SEMANTIC_TIMEOUT: 'SEMANTIC_TIMEOUT',
+  SEMANTIC_PROVIDER_ERROR: 'SEMANTIC_PROVIDER_ERROR',
   SEMANTIC_MALFORMED: 'SEMANTIC_MALFORMED',
   SEMANTIC_DISABLED: 'SEMANTIC_DISABLED',
   SYNC_FAILED: 'SYNC_FAILED',
@@ -12,6 +18,7 @@ export const EXCEPTION_CODES = Object.freeze({
 const VALID_CODES = new Set(Object.values(EXCEPTION_CODES))
 const VALID_SEVERITIES = new Set(['info', 'warn', 'error'])
 const ENUM_TOKEN_RE = /^[A-Z][A-Z0-9_]{0,47}$/
+const REQUEST_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
 const STORAGE_KEY = 'mythic_proof_exceptions_v1'
 export const MAX_EXCEPTIONS = 50
 
@@ -79,7 +86,7 @@ function validateDetail(detail) {
  * Record a structured runtime exception in the in-memory + sessionStorage ring buffer (last 50).
  * Rejects free text and player text in `detail`.
  */
-export function reportException({ feature, code, severity = 'error', detail } = {}) {
+export function reportException({ feature, code, severity = 'error', requestId, detail } = {}) {
   if (typeof feature !== 'string' || !feature.trim()) {
     throw new TypeError('Exception feature id is required')
   }
@@ -89,6 +96,9 @@ export function reportException({ feature, code, severity = 'error', detail } = 
   if (!VALID_SEVERITIES.has(severity)) {
     throw new TypeError(`Invalid severity: ${String(severity)}`)
   }
+  if (requestId !== undefined && (typeof requestId !== 'string' || !REQUEST_ID_RE.test(requestId))) {
+    throw new TypeError('Invalid requestId')
+  }
   const cleanDetail = validateDetail(detail)
   const entry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -96,6 +106,7 @@ export function reportException({ feature, code, severity = 'error', detail } = 
     feature: feature.trim(),
     code,
     severity,
+    ...(requestId ? { requestId } : {}),
     ...(cleanDetail ? { detail: cleanDetail } : {}),
   }
   buffer = [...buffer, entry].slice(-MAX_EXCEPTIONS)
