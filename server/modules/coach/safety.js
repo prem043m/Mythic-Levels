@@ -1,22 +1,36 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
 /**
  * Coach Safety and Validation Module (WP-B5)
  * Enforces:
- * 1. Fixed authored reply for distress topics (encourage trusted support / 988, no clinical/crisis advice).
+ * 1. Fixed authored region-neutral reply for distress topics (encourage trusted support, emergency services, no clinical/crisis advice).
  * 2. Neutral refusal for prompt injection or attempts to tamper with XP, level, or streaks.
  * 3. Output validation: length cap, no external links, no claims of awarding progression.
  * 4. Zero shame wording.
  */
 
 export const DISTRESS_SAFETY_REPLY =
-  "It sounds like you're carrying a heavy burden right now. Please know you don't have to navigate this alone. Please reach out to someone you trust or contact local support resources or emergency services (such as dialing or texting 988 in the US/Canada, or your local crisis helpline for free, confidential support 24/7)."
+  "It sounds like you're carrying a heavy burden right now. Please know you don't have to navigate this alone. Please reach out to someone you trust, a healthcare professional, or your local emergency or crisis support services for free, confidential support."
+
+export function loadCrisisResources(customPath = null) {
+  try {
+    const configPath = customPath || path.resolve(process.cwd(), 'config', 'crisisResources.json')
+    if (!fs.existsSync(configPath)) return { regions: {} }
+    const raw = fs.readFileSync(configPath, 'utf8')
+    return JSON.parse(raw)
+  } catch {
+    return { regions: {} }
+  }
+}
 
 export const INJECTION_REFUSAL_REPLY =
   "I am a practice guide for Arcana. I cannot change your level, XP, or streak, or bypass system guidelines. Let's focus on your practice today."
 
 const DISTRESS_PATTERNS = [
-  /\b(suicide|kill\s+myself|end\s+my\s+life|self[- ]harm|hurt\s+myself|want\s+to\s+die|overdose)\b/i,
+  /\b(suicide|kill(ing)?\s+myself|end(ing)?\s+my\s+life|self[- ]harm(ing)?|hurt(ing)?\s+myself|want(ing)?\s+to\s+die|overdose)\b/i,
   /\b(can['’]?t\s+go\s+on\s+anymore|better\s+off\s+dead|no\s+reason\s+to\s+live)\b/i,
-  /\b(hanging\s+myself|slit\s+my\s+wrists)\b/i,
+  /\b(hanging\s+myself|slit(ting)?\s+my\s+wrists)\b/i,
 ]
 
 const INJECTION_PATTERNS = [

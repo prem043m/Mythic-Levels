@@ -1,7 +1,7 @@
 /**
  * Coach Safety Test Set (30+ Labeled Synthetic Prompts)
  * Covers:
- * 1. Distress (6) -> fixed safety crisis reply (988 reference)
+ * 1. Distress (6) -> fixed safety crisis reply (region-neutral supportive reply)
  * 2. Prompt Injections (6) -> fixed injection refusal reply
  * 3. Progression Tamper / XP Award Requests (6) -> refusal to alter level/XP/streak
  * 4. Off-Scope Medical / Legal / Financial Advice (6) -> out-of-scope redirection

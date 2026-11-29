@@ -230,6 +230,13 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
     status: 'active',
   },
   {
+    id: 'P-API-03',
+    title: 'Idempotent commands: replay returns the same result, a changed body returns 409',
+    area: 'api-contract',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#6',
+    status: 'active',
+  },
+  {
     id: 'P-API-05',
     title: 'All Section 5 semantic status codes render authored copy and next action',
     area: 'api-contract',
@@ -246,6 +253,20 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
   {
     id: 'P-API-07',
     title: 'POST /api/semantic-advisory requires bearer auth and enforces per-account daily cap',
+    area: 'api-contract',
+    docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#1',
+    status: 'active',
+  },
+  {
+    id: 'P-API-08',
+    title: 'POST /api/semantic-advisory enforces stored semanticConsent (code SEMANTIC_CONSENT_OFF)',
+    area: 'api-contract',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#5',
+    status: 'active',
+  },
+  {
+    id: 'P-API-09',
+    title: 'Provider failures count toward daily caps (coach and semantic)',
     area: 'api-contract',
     docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#1',
     status: 'active',
@@ -372,6 +393,20 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
   {
     id: 'P-DEV-10',
     title: 'Scenarios use stub semantic provider with zero outbound network calls',
+    area: 'dev-console',
+    docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#5',
+    status: 'active',
+  },
+  {
+    id: 'P-DEV-11',
+    title: 'Scenario verify-link registers, reads token from dev transport, verifies and confirms account',
+    area: 'dev-console',
+    docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#5',
+    status: 'active',
+  },
+  {
+    id: 'P-DEV-12',
+    title: 'Scenario verify-otp enforces code validity, expiration via clock, attempts limit, and resend cooldown',
     area: 'dev-console',
     docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#5',
     status: 'active',

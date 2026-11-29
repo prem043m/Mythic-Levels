@@ -8,6 +8,8 @@ import { createApp } from './index.js'
 import { openDb } from './db.js'
 import { handleDevConsoleRoute } from './devconsole/routes.js'
 import { closeDevDb } from './devconsole/devDb.js'
+import { runScenario } from './devconsole/scenarios.js'
+import { registerUser, issueToken } from './auth.js'
 
 function startTestServer(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mythic-devconsole-test-'))
@@ -526,6 +528,70 @@ test('WP-B4: read-only ledger and idempotency inspector exposes commitment event
     assert.equal(foundUsage.count, 3)
   } finally {
     devDb.close()
+    await srv.close()
+  }
+})
+
+test('PROOF[P-DEV-11] scenario verify-link registers, reads token from dev transport, verifies and confirms account (with negative control)', async () => {
+  const result = await runScenario('verify-link')
+  assert.equal(result.status, 'PASS')
+  assert.equal(result.steps.length, 3)
+  assert.ok(result.steps.every((s) => s.status === 'PASS'))
+
+  // Negative control: consuming invalid/tampered link token returns 400
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  try {
+    const badRes = await fetch(`${srv.base}/api/auth/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: '0'.repeat(64) }),
+    })
+    assert.equal(badRes.status, 400)
+    const badBody = await badRes.json()
+    assert.equal(badBody.error, 'invalid-or-expired')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-DEV-12] scenario verify-otp enforces code validity, expiration via clock, attempts limit, and resend cooldown (with negative control)', async () => {
+  const result = await runScenario('verify-otp')
+  assert.equal(result.status, 'PASS')
+  assert.ok(result.steps.length >= 9)
+  assert.ok(result.steps.every((s) => s.status === 'PASS'))
+
+  // Verify the specific error steps occurred as expected
+  const wrongCodeStep = result.steps.find((s) => s.name.includes('Reject wrong verification code'))
+  assert.ok(wrongCodeStep && wrongCodeStep.actualStatus === 400)
+
+  const expiredStep = result.steps.find((s) => s.name.includes('Reject expired verification code'))
+  assert.ok(expiredStep && expiredStep.actualStatus === 400)
+
+  const cooldownStep = result.steps.find((s) => s.name.includes('Reject rapid resend request'))
+  assert.ok(cooldownStep && cooldownStep.actualStatus === 429)
+
+  const attemptsStep = result.steps.find((s) => s.name.includes('Enforce attempts limit'))
+  assert.ok(attemptsStep && attemptsStep.actualStatus === 429)
+
+  const finalStep = result.steps.at(-1)
+  assert.ok(finalStep && finalStep.actualStatus === 200)
+
+  // Negative control: non-6-digit code rejected immediately
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  const db = openDb(srv.dbPath)
+  try {
+    const u = registerUser(db, 'otp_ctrl_user', 'password123!', 'ctrl@dev.local')
+    const token = issueToken(db, u.userId, 86400)
+    const badOtpRes = await fetch(`${srv.base}/api/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ code: 'abc' }),
+    })
+    assert.equal(badOtpRes.status, 400)
+    const badOtpBody = await badOtpRes.json()
+    assert.equal(badOtpBody.error, 'invalid-code')
+  } finally {
+    db.close()
     await srv.close()
   }
 })

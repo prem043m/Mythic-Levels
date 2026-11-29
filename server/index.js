@@ -241,7 +241,8 @@ export function createApp({
   semanticProvider: injectedSemanticProvider = null,
   semanticProviderDeadlineMs = SEMANTIC_PROVIDER_DEADLINE_MS,
   semanticDailyUserCap = 20,
-  commitmentClock = () => new Date(),
+  clock: customClock = null,
+  commitmentClock = customClock || (() => new Date()),
   commitmentRateLimits = DEFAULT_COMMITMENT_RATE_LIMITS,
   coachProvider: injectedCoachProvider = null,
 } = {}) {

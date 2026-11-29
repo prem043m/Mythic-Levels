@@ -122,7 +122,7 @@ function Account() {
 }
 
 export default function Settings() {
-  const { game, updateSettings, exportJson, importSave, reset } = useGameStore()
+  const { game, updateSettings, exportJson, importSave, reset, auth } = useGameStore()
   const s = game.settings
   const [note, setNote] = useState(null)
   const durations = DURATIONS.includes(s.dailyDuration) ? DURATIONS : [...DURATIONS, s.dailyDuration].sort((a, b) => a - b)
@@ -192,7 +192,13 @@ export default function Settings() {
           <input
             type="checkbox"
             checked={Boolean(s.semanticAdvisory)}
-            onChange={(e) => updateSettings({ semanticAdvisory: e.target.checked })}
+            onChange={(e) => {
+              const checked = e.target.checked
+              updateSettings({ semanticAdvisory: checked })
+              if (auth) {
+                api.updateSettings({ semanticConsent: checked }).catch(() => {})
+              }
+            }}
           />
           <span>Enable advisory reflection feedback (Gemini)</span>
         </label>

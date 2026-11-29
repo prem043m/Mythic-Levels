@@ -98,11 +98,20 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
   let server = null
   let scenarioBaseUrl = baseUrl
 
+  const mailOutbox = []
+  const devMailer = { kind: 'mock', outbox: mailOutbox, async send(m) { mailOutbox.push(m) } }
+
+  let virtualTime = Date.now()
+  const scenarioClock = () => new Date(virtualTime)
+
   if (!scenarioBaseUrl) {
     const app = createApp({
       db: scenarioDb,
       otpVerifierSecret: 'test-otp-verifier-secret-at-least-32-bytes',
-      mailTransport: async () => ({ messageId: 'mock' }),
+      emailProvider: devMailer,
+      mailer: devMailer,
+      clock: scenarioClock,
+      commitmentClock: scenarioClock,
       semanticDailyUserCap: 20,
       semanticProvider: stubSemanticProvider,
     })
@@ -735,6 +744,11 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
 
       const today = new Date().toISOString().slice(0, 10)
       scenarioDb.prepare(`
+        insert into user_settings(user_id, coach_ai_consent, semantic_consent, updated_at)
+        values(?, 0, 1, ?)
+        on conflict(user_id) do update set semantic_consent=1
+      `).run(user.id, new Date().toISOString())
+      scenarioDb.prepare(`
         insert into usage_counters(user_id, action, period, count, updated_at)
         values(?, 'semantic-advisory', ?, 20, ?)
         on conflict(user_id, action, period) do update set count=20
@@ -777,6 +791,191 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Step 3: Post-check health verification',
         method: 'GET',
         path: '/api/health',
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+    } else if (scenarioId === 'verify-link') {
+      const u = `scenario_link_${Date.now()}`
+      const p = 'StrongPass123!'
+      const e = `${u}@dev.local`
+
+      // 1. Register with email
+      await executeStep({
+        name: 'Register new account with email',
+        method: 'POST',
+        path: '/api/auth/register',
+        body: { username: u, password: p, email: e },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      // 2. Read email from dev transport and extract verification link token
+      const mail = mailOutbox.find((m) => m.to === e)
+      const tokenMatch = mail?.text ? /token=([a-f0-9]{64})/.exec(mail.text) : null
+      const linkToken = tokenMatch?.[1]
+
+      if (!linkToken) {
+        throw new Error('Verification link token not found in dev mail outbox')
+      }
+
+      // 3. Consume verification link
+      await executeStep({
+        name: 'Verify email via link token',
+        method: 'POST',
+        path: '/api/auth/verify',
+        body: { token: linkToken },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      // 4. Confirm account is verified
+      const logRes = await executeStep({
+        name: 'Sign in to confirmed verified account',
+        method: 'POST',
+        path: '/api/auth/login',
+        body: { username: u, password: p },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+      if (!logRes.responseData?.verified) {
+        throw new Error('Account was expected to be verified after link confirmation')
+      }
+    } else if (scenarioId === 'verify-otp') {
+      const u = `scenario_otp_${Date.now()}`
+      const p = 'StrongPass123!'
+      const e = `${u}@dev.local`
+
+      // 1. Register account with email
+      await executeStep({
+        name: 'Register account with email',
+        method: 'POST',
+        path: '/api/auth/register',
+        body: { username: u, password: p, email: e },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      // 2. Sign in to obtain session
+      const logRes = await executeStep({
+        name: 'Sign in to unverified account',
+        method: 'POST',
+        path: '/api/auth/login',
+        body: { username: u, password: p },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+      const token = logRes.responseData?.token
+
+      // Read OTP from dev transport email
+      const mail = mailOutbox.find((m) => m.to === e)
+      const otpMatch = mail?.text ? /verification code is:\s*([0-9]{6})/.exec(mail.text) : null
+      const validOtp = otpMatch?.[1]
+
+      // 3. Submit wrong 6-digit code
+      await executeStep({
+        name: 'Reject wrong verification code (400 INVALID_CODE)',
+        method: 'POST',
+        path: '/api/auth/verify-otp',
+        headers: { authorization: `Bearer ${token}` },
+        body: { code: '000000' },
+        expectedStatus: 400,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      // 4. Test resend cooldown (rapid resend within initial cooldown)
+      await executeStep({
+        name: 'Reject rapid resend request (429 RESEND_COOLDOWN)',
+        method: 'POST',
+        path: '/api/auth/resend',
+        headers: { authorization: `Bearer ${token}` },
+        body: {},
+        expectedStatus: 429,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      // 5. Submit expired code using console clock
+      virtualTime += 15 * 60 * 1000 // Advance clock by 15 minutes (OTP expires in 10m)
+      await executeStep({
+        name: 'Reject expired verification code (400 INVALID_OR_EXPIRED)',
+        method: 'POST',
+        path: '/api/auth/verify-otp',
+        headers: { authorization: `Bearer ${token}` },
+        body: { code: validOtp },
+        expectedStatus: 400,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      // 6. Resend verification challenge after cooldown
+      await executeStep({
+        name: 'Resend verification challenge after cooldown',
+        method: 'POST',
+        path: '/api/auth/resend',
+        headers: { authorization: `Bearer ${token}` },
+        body: {},
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      const newMail = mailOutbox.at(-1)
+      const freshOtpMatch = newMail?.text ? /verification code is:\s*([0-9]{6})/.exec(newMail.text) : null
+      const freshOtp = freshOtpMatch?.[1]
+
+      // 7. Exhaust attempts limit (5 failed attempts total)
+      for (let attempt = 1; attempt <= 4; attempt++) {
+        await executeStep({
+          name: `Failed attempt #${attempt} with wrong code`,
+          method: 'POST',
+          path: '/api/auth/verify-otp',
+          headers: { authorization: `Bearer ${token}` },
+          body: { code: `11111${attempt}` },
+          expectedStatus: 400,
+          baseUrl: scenarioBaseUrl,
+          steps,
+        })
+      }
+      await executeStep({
+        name: 'Enforce attempts limit on 5th failure (429 TOO_MANY_ATTEMPTS)',
+        method: 'POST',
+        path: '/api/auth/verify-otp',
+        headers: { authorization: `Bearer ${token}` },
+        body: { code: '999999' },
+        expectedStatus: 429,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      // 8. Resend once more after cooldown and successfully verify
+      virtualTime += 65 * 1000
+      await executeStep({
+        name: 'Resend final verification challenge',
+        method: 'POST',
+        path: '/api/auth/resend',
+        headers: { authorization: `Bearer ${token}` },
+        body: {},
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+      const finalMail = mailOutbox.at(-1)
+      const finalOtpMatch = finalMail?.text ? /verification code is:\s*([0-9]{6})/.exec(finalMail.text) : null
+      const finalOtp = finalOtpMatch?.[1]
+
+      await executeStep({
+        name: 'Submit valid code to confirm verified (200 OK)',
+        method: 'POST',
+        path: '/api/auth/verify-otp',
+        headers: { authorization: `Bearer ${token}` },
+        body: { code: finalOtp },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,

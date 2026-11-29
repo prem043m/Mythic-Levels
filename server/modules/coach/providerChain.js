@@ -107,7 +107,12 @@ export async function executeCoachQuery({
     return getRuleBasedFallback('COACH_RATE_LIMITED')
   }
 
-  // 6. Invoke Provider (Injected stub or live Gemini provider)
+  // 6. Record Usage Counter: count every call that reaches the provider toward the daily cap
+  if (db && userId) {
+    incrementUsageCount(db, userId, 'coach', dateKey, clk.iso())
+  }
+
+  // 7. Invoke Provider (Injected stub or live Gemini provider)
   try {
     let rawAnswer = null
     const passages = search(trimmedQ, { gateId })
@@ -169,11 +174,7 @@ Player Question: ${trimmedQ}`
       return getRuleBasedFallback('COACH_PROVIDER_ERROR')
     }
 
-    // 8. Record Usage Counter (Count only, NO text)
-    if (db && userId) {
-      incrementUsageCount(db, userId, 'coach', dateKey, clk.iso())
-    }
-
+    // 8. Completed provider invocation
     return {
       status: 'COACH_OK',
       answer: validation.value,

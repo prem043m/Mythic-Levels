@@ -157,7 +157,7 @@ test('acceptance uses server time, captures a valid IANA zone, and stores the se
   assert.equal(result.commitment.status, 'ACTIVE')
 })
 
-test('idempotent retries replay results and reject changed operation or payload', (t) => {
+test('PROOF[P-API-03] idempotent retries replay results and reject changed operation or payload (idempotency-conflict)', (t) => {
   const f = fixture()
   t.after(f.close)
   const key = requestKey()

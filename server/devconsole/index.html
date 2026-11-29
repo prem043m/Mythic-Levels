@@ -549,6 +549,8 @@
       { id: 'expired-token', title: 'Expired Session Token', desc: 'Protected /api/me route with expired token returns 401' },
       { id: 'advisory-anonymous', title: 'Advisory Anonymous Gate', desc: 'POST /api/semantic-advisory without auth header returns 401' },
       { id: 'advisory-daily-cap', title: 'Advisory Daily User Cap', desc: 'Exceeding 20 daily checks returns 429 with Retry-After: 3600' },
+      { id: 'verify-link', title: 'Email Verification via Link', desc: 'Register with email -> Read token from dev transport -> /api/auth/verify -> Confirm verified' },
+      { id: 'verify-otp', title: 'Email Verification via OTP', desc: 'Read code -> Wrong code (400) -> Expired code (400) -> Attempts limit (429) -> Resend cooldown (429) -> Verify' },
       { id: 'negative-control-failure', title: 'Control: a failing step must show FAIL', desc: 'Validates that a failing scenario step correctly catches and displays FAIL', isControl: true }
     ];
 

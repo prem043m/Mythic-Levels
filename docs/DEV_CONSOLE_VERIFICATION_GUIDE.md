@@ -221,7 +221,7 @@ curl -X POST http://127.0.0.1:8787/api/commitments \
 ```
 
 #### 5. Idempotent Retry Test
-Re-sending the exact same request with the same `Idempotency-Key: idem-step-001` returns the exact cached `201 Created` response. Sending a different payload with the same key returns `409 Conflict (IDEMPOTENCY_PAYLOAD_MISMATCH)`.
+Re-sending the exact same request with the same `Idempotency-Key: idem-step-001` returns the exact cached `201 Created` response. Sending a different payload with the same key returns `409 Conflict (IDEMPOTENCY_CONFLICT)`.
 
 ---
 
@@ -426,7 +426,7 @@ The **Scenarios** tab provides 11 automated test suites that run against the ser
 3. **`forgot_reset_password`**: Password recovery: request reset token -> set new password -> authenticate with new password.
 4. **`save_conflict`**: Optimistic concurrency test: saves revision 1, then attempts to overwrite using stale `baseRevision: 0`, confirming `409 SAVE_CONFLICT`.
 5. **`rate_limit_429`**: Hits `/api/auth/login` repeatedly with invalid credentials until IP/account rate limits return `429 RATE_LIMITED`.
-6. **`idempotency_replay_and_mismatch`**: Tests that replaying the same `Idempotency-Key` returns cached data, while changing the body with the same key returns `409 IDEMPOTENCY_PAYLOAD_MISMATCH`.
+6. **`idempotency_replay_and_mismatch`**: Tests that replaying the same `Idempotency-Key` returns cached data, while changing the body with the same key returns `409 IDEMPOTENCY_CONFLICT`.
 7. **`expired_token`**: Uses an expired session token and confirms server rejects it with `401 SESSION_EXPIRED`.
 8. **`advisory_anonymous_401`**: Sends `POST /api/semantic-advisory` without a Bearer token and confirms `401 UNAUTHORIZED`.
 9. **`advisory_daily_cap_429`**: Exceeds the daily semantic cap and confirms server returns `429 DAILY_CAP_EXCEEDED` with `Retry-After` header.

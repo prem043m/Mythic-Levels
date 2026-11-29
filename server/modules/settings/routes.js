@@ -38,8 +38,9 @@ export async function handleSettingsRoute({
       })
     }
 
-    const coachAiConsent = body?.coachAiConsent !== undefined ? (body.coachAiConsent ? 1 : 0) : 0
-    const semanticConsent = body?.semanticConsent !== undefined ? (body.semanticConsent ? 1 : 0) : 0
+    const existing = db.prepare('select coach_ai_consent, semantic_consent from user_settings where user_id=?').get(user.userId)
+    const coachAiConsent = body?.coachAiConsent !== undefined ? (body.coachAiConsent ? 1 : 0) : (existing?.coach_ai_consent || 0)
+    const semanticConsent = body?.semanticConsent !== undefined ? (body.semanticConsent ? 1 : 0) : (existing?.semantic_consent || 0)
     const nowIso = clk.iso()
 
     db.prepare(`

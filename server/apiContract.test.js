@@ -5,8 +5,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { createApp } from './index.js'
-import { registerUser, issueToken } from './auth.js'
+import { registerUser, issueToken, markVerified } from './auth.js'
 import { openDb } from './db.js'
+import { getUsageCount } from './platform/usageCounters.js'
 
 function startTestServer(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mythic-api-contract-'))
@@ -138,6 +139,7 @@ test('PROOF[P-API-07] POST /api/semantic-advisory requires bearer auth and enfor
   const registered = registerUser(db, 'advisoryuser', 'strongpassword123', 'advisory@example.com')
   assert.ok(registered.userId, `User registration failed: ${JSON.stringify(registered)}`)
   const token = issueToken(db, registered.userId, 86400)
+  db.prepare('insert into user_settings(user_id, coach_ai_consent, semantic_consent, updated_at) values(?, 0, 1, ?)').run(registered.userId, new Date().toISOString())
 
   const mockProvider = {
     name: 'gemini',
@@ -206,6 +208,135 @@ test('PROOF[P-API-07] POST /api/semantic-advisory requires bearer auth and enfor
     assert.equal(cappedRes.headers.get('retry-after'), '3600')
     const cappedBody = await cappedRes.json()
     assert.equal(cappedBody.error.code, 'SEMANTIC_RATE_LIMITED')
+  } finally {
+    await srv.close()
+    try { db.close() } catch {}
+  }
+})
+
+test('PROOF[P-API-08] POST /api/semantic-advisory enforces stored semanticConsent (code SEMANTIC_CONSENT_OFF)', async () => {
+  const db = openDb(':memory:')
+  const user = registerUser(db, 'consentuser', 'strongpassword123', 'consent@example.com')
+  const token = issueToken(db, user.userId, 86400)
+  const mockProvider = {
+    name: 'gemini',
+    async interpret() {
+      return {
+        schemaVersion: 'semantic-output-v1',
+        action: { status: 'COMPLETED', evidence: [{ field: 'action', quote: 'I listened carefully before responding to the person.' }] },
+        requirements: [],
+      }
+    },
+  }
+  const srv = await startTestServer({ db, semanticProvider: mockProvider })
+  const payload = {
+    gateId: 'beast-02',
+    stageId: 'beast-02-day-4',
+    fields: { action: 'I listened carefully before responding to the person.' },
+  }
+  try {
+    // 1. By default consent is false -> returns 403 SEMANTIC_CONSENT_OFF
+    const resOff = await fetch(`${srv.base}/api/semantic-advisory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    })
+    assert.equal(resOff.status, 403)
+    const bodyOff = await resOff.json()
+    assert.equal(bodyOff.error.code, 'SEMANTIC_CONSENT_OFF')
+    assert.equal(resOff.headers.get('x-error-code'), 'SEMANTIC_CONSENT_OFF')
+
+    // 2. Negative control: update consent via PUT /api/settings to true -> proceeds past consent gate
+    const putRes = await fetch(`${srv.base}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ semanticConsent: true }),
+    })
+    assert.equal(putRes.status, 200)
+
+    const resOn = await fetch(`${srv.base}/api/semantic-advisory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    })
+    assert.equal(resOn.status, 200)
+    const bodyOn = await resOn.json()
+    assert.equal(bodyOn.advisory, true)
+  } finally {
+    await srv.close()
+    try { db.close() } catch {}
+  }
+})
+
+test('PROOF[P-API-09] provider failures count toward daily caps (coach and semantic)', async () => {
+  const db = openDb(':memory:')
+  const user = registerUser(db, 'capuser', 'strongpassword123', 'capuser@example.com')
+  markVerified(db, user.userId)
+  const token = issueToken(db, user.userId, 86400)
+
+  // Set consent true for both
+  db.prepare('insert into user_settings(user_id, coach_ai_consent, semantic_consent, updated_at) values(?, 1, 1, ?)')
+    .run(user.userId, new Date().toISOString())
+
+  // Failing semantic provider (throws error)
+  let semanticCalls = 0
+  const failingSemanticProvider = {
+    name: 'failing-semantic',
+    async interpret() {
+      semanticCalls++
+      throw new Error('Upstream provider exploded')
+    },
+  }
+
+  // Failing coach provider (throws error)
+  let coachCalls = 0
+  const failingCoachProvider = {
+    name: 'failing-coach',
+    async answer() {
+      coachCalls++
+      throw new Error('Coach upstream timeout or error')
+    },
+  }
+
+  const srv = await startTestServer({
+    db,
+    semanticProvider: failingSemanticProvider,
+    coachProvider: failingCoachProvider,
+    semanticDailyUserCap: 5,
+  })
+
+  try {
+    const today = new Date().toISOString().slice(0, 10)
+
+    // 1. Semantic failure counts toward daily cap
+    const beforeSemanticUsage = getUsageCount(db, user.userId, 'semantic-advisory', today)
+    const resSem = await fetch(`${srv.base}/api/semantic-advisory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        gateId: 'beast-02',
+        stageId: 'beast-02-day-4',
+        fields: { action: 'I listened carefully before responding to the person.' },
+      }),
+    })
+    assert.equal(resSem.status, 503)
+    assert.equal(semanticCalls, 1)
+    const afterSemanticUsage = getUsageCount(db, user.userId, 'semantic-advisory', today)
+    assert.equal(afterSemanticUsage, beforeSemanticUsage + 1, 'Semantic failure must increment usage counter')
+
+    // 2. Coach failure counts toward daily cap
+    const beforeCoachUsage = getUsageCount(db, user.userId, 'coach', today)
+    const resCoach = await fetch(`${srv.base}/api/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ question: 'How do I maintain concentration?', gateId: 'beast-01' }),
+    })
+    assert.equal(resCoach.status, 200)
+    const coachBody = await resCoach.json()
+    assert.equal(coachBody.status, 'COACH_PROVIDER_ERROR')
+    assert.equal(coachCalls, 1)
+    const afterCoachUsage = getUsageCount(db, user.userId, 'coach', today)
+    assert.equal(afterCoachUsage, beforeCoachUsage + 1, 'Coach failure must increment usage counter')
   } finally {
     await srv.close()
     try { db.close() } catch {}

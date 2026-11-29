@@ -177,6 +177,8 @@ export const api = {
       includeResponseMetadata: true,
     })
   },
+  getSettings: () => request('GET', '/settings'),
+  updateSettings: (payload) => request('PUT', '/settings', payload),
 }
 
 export const settingsApi = {

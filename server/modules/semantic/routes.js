@@ -258,6 +258,18 @@ export async function handleSemanticRoute({
       return send(res, 415, { error: { code: 'UNSUPPORTED_CONTENT_TYPE', message: 'Unsupported content type.', requestId: reqId } })
     }
 
+    // Stored consent check (user_settings.semantic_consent)
+    let semanticConsent = false
+    try {
+      const row = db.prepare('select semantic_consent from user_settings where user_id=?').get(user.userId)
+      semanticConsent = Boolean(row?.semantic_consent)
+    } catch {
+      semanticConsent = false
+    }
+    if (!semanticConsent) {
+      return send(res, 403, { error: { code: 'SEMANTIC_CONSENT_OFF', message: 'Semantic check is off. Scored by keywords and structure.', requestId: reqId } })
+    }
+
     // Per-account daily cap via usage_counters
     const dateKey = clk.iso().slice(0, 10)
     const usedToday = getUsageCount(db, user.userId, 'semantic-advisory', dateKey)
@@ -316,6 +328,8 @@ export async function handleSemanticRoute({
       let raw
       try {
         const provider = getSemanticProvider()
+        // Count every call that reaches the provider toward the daily cap
+        incrementUsageCount(db, user.userId, 'semantic-advisory', dateKey, clk.iso ? clk.iso() : clk)
         const deadline = new Promise((_, reject) => {
           timeout = setTimeout(() => {
             timedOut = true
@@ -362,9 +376,6 @@ export async function handleSemanticRoute({
         addCodes.push('ADD_CONCRETE_ACTION')
       }
       if (evidenceCount === 0) addCodes.push('ADD_SPECIFIC_DETAIL')
-
-      // Increment per-account daily cap
-      incrementUsageCount(db, user.userId, 'semantic-advisory', dateKey, clk)
 
       return send(res, 200, {
         advisory: true,
