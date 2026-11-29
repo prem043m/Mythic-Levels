@@ -230,6 +230,9 @@
           </div>
         </div>
 
+        <!-- Inline Status & Metadata Panel -->
+        <div id="sem-eval-status" class="hidden"></div>
+
         <!-- Side-by-Side Comparison Output -->
         <div id="sem-result-panel" class="hidden space-y-4 pt-4 border-t border-gray-800">
           <div class="flex items-center justify-between">
@@ -982,6 +985,14 @@
       if (btnSim) btnSim.disabled = true;
       if (btnLive) btnLive.disabled = true;
 
+      const startedAt = Date.now();
+      const statusPanel = document.getElementById('sem-eval-status');
+      if (statusPanel) {
+        statusPanel.classList.remove('hidden');
+        statusPanel.className = 'p-3 rounded-lg border border-amber-800/80 bg-amber-950/20 text-xs font-mono space-y-1';
+        statusPanel.innerHTML = '<span class="text-amber-400 animate-pulse">Evaluating evidence (' + (isLive ? 'live Gemini' : 'simulated') + ')...</span>';
+      }
+
       try {
         const res = await fetch('/__dev/api/semantic-lab/evaluate', {
           method: 'POST',
@@ -994,10 +1005,54 @@
             live: isLive
           })
         });
-        const data = await res.json();
-        if (res.status >= 400) {
-          alert('Evaluation error (' + (data.error || res.status) + '): ' + (data.message || 'Failed'));
-          return;
+        const clientLatency = Date.now() - startedAt;
+        const data = await res.json().catch(() => ({}));
+        const reqId = res.headers.get('x-request-id') || data.requestId || 'unknown';
+        const code = data.error || (res.ok ? 'OK' : ('HTTP_' + res.status));
+        const latency = data.latencyMs !== undefined ? data.latencyMs : clientLatency;
+        const mode = data.mode || (isLive ? 'live' : 'simulated');
+
+        if (statusPanel) {
+          statusPanel.classList.remove('hidden');
+          if (res.status >= 400) {
+            statusPanel.className = 'p-3 rounded-lg border border-rose-800/80 bg-rose-950/30 text-xs font-mono space-y-1.5';
+            statusPanel.innerHTML = `
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded font-bold bg-rose-900 text-rose-200">${code}</span>
+                  <span class="text-rose-300 font-medium">${data.message || 'Evaluation failed'}</span>
+                </div>
+                <div class="flex items-center gap-3 text-gray-400 text-[11px]">
+                  <span>mode: <strong class="text-gray-200">${mode}</strong></span>
+                  <span>latency: <strong class="text-gray-200">${latency}ms</strong></span>
+                  <span>reqId: <strong class="text-gray-200 font-mono">${reqId}</strong></span>
+                </div>
+              </div>
+              ${data.errors && data.errors.length ? `
+                <div class="text-[10px] text-rose-300 pt-1 border-t border-rose-900/50">
+                  Validation errors: ${data.errors.map(e => e.code + ' (' + e.path + ')').join(', ')}
+                </div>
+              ` : ''}
+            `;
+            const resultPanel = document.getElementById('sem-result-panel');
+            if (resultPanel) resultPanel.classList.add('hidden');
+            return;
+          } else {
+            statusPanel.className = 'p-3 rounded-lg border border-emerald-800/80 bg-emerald-950/20 text-xs font-mono';
+            statusPanel.innerHTML = `
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded font-bold bg-emerald-900 text-emerald-200">${code}</span>
+                  <span class="text-emerald-300 font-medium">Evaluation succeeded</span>
+                </div>
+                <div class="flex items-center gap-3 text-gray-400 text-[11px]">
+                  <span>mode: <strong class="text-gray-200">${mode}</strong></span>
+                  <span>latency: <strong class="text-gray-200">${latency}ms</strong></span>
+                  <span>reqId: <strong class="text-gray-200 font-mono">${reqId}</strong></span>
+                </div>
+              </div>
+            `;
+          }
         }
 
         document.getElementById('sem-result-panel').classList.remove('hidden');
@@ -1032,7 +1087,24 @@
           <p><span class="text-gray-500">Verdict Match:</span> <span class="font-mono ${data.diff.verdictMatch ? 'text-emerald-400' : 'text-amber-400'}">${data.diff.verdictMatch ? 'Yes (both ' + sj.verdict + ')' : 'No (Semantic: ' + sj.verdict + ', Fallback: ' + kf.verdict + ')'}</span></p>
         `;
       } catch (err) {
-        alert('Request failed: ' + err.message);
+        const clientLatency = Date.now() - startedAt;
+        if (statusPanel) {
+          statusPanel.classList.remove('hidden');
+          statusPanel.className = 'p-3 rounded-lg border border-rose-800/80 bg-rose-950/30 text-xs font-mono space-y-1';
+          statusPanel.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded font-bold bg-rose-900 text-rose-200">NETWORK_ERROR</span>
+                <span class="text-rose-300">${err.message}</span>
+              </div>
+              <div class="flex items-center gap-3 text-gray-400 text-[11px]">
+                <span>mode: <strong class="text-gray-200">${isLive ? 'live' : 'simulated'}</strong></span>
+                <span>latency: <strong class="text-gray-200">${clientLatency}ms</strong></span>
+                <span>reqId: <strong class="text-gray-200">client-side</strong></span>
+              </div>
+            </div>
+          `;
+        }
       } finally {
         if (btnSim) btnSim.disabled = false;
         if (btnLive) btnLive.disabled = false;
@@ -1053,7 +1125,11 @@
         });
         const data = await res.json();
         if (res.status >= 400) {
-          alert('Golden Set error (' + (data.error || res.status) + '): ' + (data.message || 'Execution failed'));
+          document.getElementById('goldenset-summary').classList.remove('hidden');
+          const statusBadge = document.getElementById('goldenset-status-badge');
+          statusBadge.textContent = data.error || ('FAILED ' + res.status);
+          statusBadge.className = 'px-2.5 py-1 text-xs font-bold rounded font-mono bg-rose-900 text-rose-200';
+          document.getElementById('goldenset-counts').textContent = data.message || 'Execution failed';
           return;
         }
 
@@ -1083,11 +1159,16 @@
           </div>
         `).join('');
       } catch (err) {
-        alert('Golden set execution failed: ' + err.message);
+        document.getElementById('goldenset-summary').classList.remove('hidden');
+        const statusBadge = document.getElementById('goldenset-status-badge');
+        statusBadge.textContent = 'EXECUTION_FAILED';
+        statusBadge.className = 'px-2.5 py-1 text-xs font-bold rounded font-mono bg-rose-900 text-rose-200';
+        document.getElementById('goldenset-counts').textContent = err.message;
       } finally {
         btn.disabled = false;
         btn.textContent = originalText;
       }
+    }
     }
 
     async function testCoach(isLive = false) {

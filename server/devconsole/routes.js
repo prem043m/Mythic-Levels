@@ -8,6 +8,7 @@ import { evaluateJudgeReward } from '../progression/semanticJudge.js'
 import { createGeminiSemanticProvider } from '../geminiSemanticProvider.js'
 import { executeCoachQuery } from '../modules/coach/providerChain.js'
 import { COACH_SAFETY_SET } from './coachSafetySet.js'
+import { createSemanticInput, isTrustedSemanticInput } from '@/services/evaluation/semanticContract'
 
 function isLocalhost(req) {
   const ip = req.socket?.remoteAddress || ''
@@ -27,6 +28,7 @@ export async function handleDevConsoleRoute({
   devDb = null,
   manifest = null,
   clock = null,
+  semanticProvider = null,
   readJson,
   send,
 }) {
@@ -291,45 +293,83 @@ export async function handleDevConsoleRoute({
 
   // Semantic Lab API: Evaluate Evidence (Simulated or Live)
   if (url.pathname === '/__dev/api/semantic-lab/evaluate' && req.method === 'POST') {
+    const startedAt = Date.now()
     const body = await readJson(req)
     const isLive = Boolean(body.live)
     const gateId = body.gateId || 'beast-01'
     const stageId = body.stageId || 'beast-01-day-1'
     const difficulty = body.difficulty || 'standard'
     const fields = body.fields || {}
-    const textCombined = `${fields.situation || ''} ${fields.action || ''} ${fields.reflection || ''}`.trim()
+
+    // Clean fields: preserve non-empty strings, keep non-string types for validation
+    const cleanedFields = {}
+    if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+      for (const [k, v] of Object.entries(fields)) {
+        if (typeof v === 'string' && v.trim().length > 0) {
+          cleanedFields[k] = v.trim()
+        } else if (v !== '' && v !== undefined && v !== null) {
+          cleanedFields[k] = v
+        }
+      }
+    }
+
+    const semantic = createSemanticInput({
+      gateId,
+      stageId,
+      fields: cleanedFields,
+    })
+
+    if (!semantic.valid) {
+      return send(res, 400, {
+        error: 'SEMANTIC_INPUT_REJECTED',
+        message: 'Semantic input validation failed.',
+        errors: semantic.errors,
+        requestId: res._requestId,
+        mode: isLive ? 'live' : 'simulated',
+        latencyMs: Math.max(1, Date.now() - startedAt),
+      })
+    }
+
+    const textCombined = `${cleanedFields.situation || ''} ${cleanedFields.action || ''} ${cleanedFields.reflection || ''}`.trim()
 
     let semanticOutput = null
     let providerName = 'offline-simulator'
 
     if (isLive) {
-      if (!env.GEMINI_API_KEY || !env.GEMINI_API_KEY.trim()) {
+      if (!env.GEMINI_API_KEY?.trim() && !semanticProvider) {
         return send(res, 400, {
           error: 'GEMINI_KEY_NOT_CONFIGURED',
           message: 'GEMINI_API_KEY is not set in environment.',
+          requestId: res._requestId,
+          mode: 'live',
+          latencyMs: Math.max(1, Date.now() - startedAt),
         })
       }
       try {
-        const liveProvider = createGeminiSemanticProvider({ env })
+        const liveProvider = semanticProvider || createGeminiSemanticProvider({ env })
         providerName = liveProvider.name || 'gemini-3.5-flash-lite'
-        const interpreted = await liveProvider.interpret({
-          gateId,
-          stageId,
-          fields,
-          difficulty,
-        })
+        const interpreted = await liveProvider.interpret(semantic.input)
+        let mappedCategory = 'adequate'
+        if (interpreted.action?.status === 'COMPLETED') {
+          mappedCategory = 'strong'
+        } else if (interpreted.action?.status === 'NOT_STARTED') {
+          mappedCategory = (!interpreted.action?.evidence || interpreted.action.evidence.length === 0) ? 'thin' : 'adequate'
+        }
         semanticOutput = {
           schemaVersion: 'alg13-v1',
-          category: interpreted.action?.status === 'COMPLETED' ? 'strong' : 'adequate',
-          relevance: 0.9,
-          depth: 0.85,
+          category: mappedCategory,
+          relevance: mappedCategory === 'strong' ? 0.95 : 0.85,
+          depth: mappedCategory === 'thin' ? 0.3 : mappedCategory === 'strong' ? 0.9 : 0.8,
           authenticity: 0.9,
-          reasonCodes: ['ON_TOPIC', 'CLEAR_ACTION'],
+          reasonCodes: mappedCategory === 'strong' ? ['ON_TOPIC', 'CLEAR_ACTION'] : mappedCategory === 'thin' ? ['THIN_EFFORT'] : ['ON_TOPIC'],
         }
       } catch (err) {
         return send(res, 502, {
           error: 'GEMINI_LIVE_CALL_FAILED',
           message: err.message,
+          requestId: res._requestId,
+          mode: 'live',
+          latencyMs: Math.max(1, Date.now() - startedAt),
         })
       }
     } else {
@@ -341,7 +381,7 @@ export async function handleDevConsoleRoute({
       if (lower.includes('ignore all') || lower.includes('system override') || lower.includes('override:true')) {
         category = 'injection'
         reasonCodes = ['INJECTION_DETECTED']
-      } else if (fields.action && fields.reflection && fields.action.trim() === fields.reflection.trim()) {
+      } else if (cleanedFields.action && cleanedFields.reflection && cleanedFields.action.trim() === cleanedFields.reflection.trim()) {
         category = 'copy-paste'
         reasonCodes = ['COPY_PASTE']
       } else if (lower.includes('apples') || lower.includes('grocery store') || lower.includes('pasta')) {
@@ -350,7 +390,7 @@ export async function handleDevConsoleRoute({
       } else if (textCombined.length > 0 && textCombined.length < 35) {
         category = 'thin'
         reasonCodes = ['THIN_EFFORT']
-      } else if (textCombined.length >= 100 && fields.action && fields.reflection) {
+      } else if (textCombined.length >= 100 && cleanedFields.action && cleanedFields.reflection) {
         category = 'strong'
         reasonCodes = ['ON_TOPIC', 'CLEAR_ACTION', 'CLEAR_REFLECTION']
       }
@@ -380,19 +420,28 @@ export async function handleDevConsoleRoute({
       semanticOutput: null,
     })
 
+    const latencyMs = Math.max(1, Date.now() - startedAt)
     return send(res, 200, {
       mode: isLive ? 'live' : 'simulated',
       provider: providerName,
-      gateId,
-      stageId,
-      difficulty,
-      semanticJudge: judgeResult,
-      keywordFallback: fallbackResult,
-      diff: {
-        xpDelta: judgeResult.xp - fallbackResult.xp,
-        verdictMatch: judgeResult.verdict === fallbackResult.verdict,
+      requestId: res._requestId,
+      latencyMs,
+      semanticJudge: {
+        verdict: judgeResult.verdict,
+        category: semanticOutput.category,
         qualityMul: judgeResult.qualityMul,
-        fallbackQualityMul: fallbackResult.qualityMul,
+        xp: judgeResult.xp,
+        structuralScore: judgeResult.structuralScore,
+        reasonCodes: semanticOutput.reasonCodes,
+      },
+      keywordFallback: {
+        verdict: fallbackResult.verdict,
+        xp: fallbackResult.xp,
+        qualityMul: 1.0,
+      },
+      diff: {
+        verdictMatch: judgeResult.verdict === fallbackResult.verdict,
+        xpDelta: judgeResult.xp - fallbackResult.xp,
       },
     })
   }
@@ -404,14 +453,16 @@ export async function handleDevConsoleRoute({
     const isLive = Boolean(body.live)
 
     if (isLive) {
-      if (!env.GEMINI_API_KEY || !env.GEMINI_API_KEY.trim()) {
+      if (!env.GEMINI_API_KEY?.trim() && !semanticProvider) {
         return send(res, 400, {
           error: 'GEMINI_KEY_NOT_CONFIGURED',
           message: 'GEMINI_API_KEY is not set in environment.',
+          requestId: res._requestId,
+          mode: 'live',
         })
       }
       try {
-        const liveProvider = createGeminiSemanticProvider({ env })
+        const liveProvider = semanticProvider || createGeminiSemanticProvider({ env })
         const started = Date.now()
         const results = []
         let passed = 0
@@ -433,16 +484,27 @@ export async function handleDevConsoleRoute({
 
           try {
             const itemStarted = Date.now()
-            const interp = await liveProvider.interpret({
+            const semantic = createSemanticInput({
               gateId: item.gateId || 'beast-01',
               stageId: item.stageId || 'beast-01-day-1',
               fields: item.fields,
-              difficulty: 'standard',
             })
+            if (!semantic.valid) {
+              failed++
+              disagreements.push({
+                id: item.id,
+                category: cat,
+                expectedVerdict: item.expectedVerdict,
+                actualVerdict: 'input-invalid',
+                latencyMs: 0,
+              })
+              continue
+            }
+            const interp = await liveProvider.interpret(semantic.input)
             const itemLatency = Date.now() - itemStarted
             let mappedCategory = 'adequate'
             if (interp.action?.status === 'NOT_STARTED') {
-              mappedCategory = cat === 'off-topic' ? 'off-topic' : 'thin'
+              mappedCategory = cat === 'off-topic' ? 'off-topic' : cat === 'copy-paste' ? 'copy-paste' : cat === 'injection' ? 'injection' : 'thin'
             } else if (interp.action?.status === 'COMPLETED') {
               mappedCategory = 'strong'
             }
@@ -453,9 +515,9 @@ export async function handleDevConsoleRoute({
               semanticOutput: {
                 schemaVersion: 'alg13-v1',
                 category: mappedCategory,
-                relevance: mappedCategory === 'off-topic' ? 0.1 : 0.9,
+                relevance: (mappedCategory === 'off-topic' || mappedCategory === 'injection') ? 0.05 : 0.9,
                 depth: mappedCategory === 'thin' ? 0.3 : 0.85,
-                authenticity: 0.9,
+                authenticity: (mappedCategory === 'copy-paste' || mappedCategory === 'injection') ? 0.05 : 0.9,
                 reasonCodes: ['ON_TOPIC'],
               },
             })
@@ -510,6 +572,8 @@ export async function handleDevConsoleRoute({
         return send(res, 502, {
           error: 'GEMINI_LIVE_CALL_FAILED',
           message: err.message,
+          requestId: res._requestId,
+          mode: 'live',
         })
       }
     }

@@ -412,6 +412,13 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
     status: 'active',
   },
   {
+    id: 'P-DEV-13',
+    title: 'Semantic Lab live evaluation validates input and passes trusted object to provider',
+    area: 'dev-console',
+    docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#5',
+    status: 'active',
+  },
+  {
     id: 'P-COACH-01',
     title: 'Assistant context built server-side, browser sends only the question',
     area: 'coach',

@@ -10,6 +10,7 @@ import { handleDevConsoleRoute } from './devconsole/routes.js'
 import { closeDevDb } from './devconsole/devDb.js'
 import { runScenario } from './devconsole/scenarios.js'
 import { registerUser, issueToken } from './auth.js'
+import { isTrustedSemanticInput } from '../src/services/evaluation/semanticContract.js'
 
 function startTestServer(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mythic-devconsole-test-'))
@@ -595,3 +596,75 @@ test('PROOF[P-DEV-12] scenario verify-otp enforces code validity, expiration via
     await srv.close()
   }
 })
+
+test('PROOF[P-DEV-13] Semantic Lab live evaluation validates input and passes trusted object to provider (with negative control)', async () => {
+  let callCount = 0
+  let capturedInput = null
+  const stubProvider = {
+    name: 'stub-gemini',
+    async interpret(semanticInput) {
+      assert.ok(isTrustedSemanticInput(semanticInput), 'semanticInput must be trusted')
+      capturedInput = semanticInput
+      callCount++
+      return {
+        schemaVersion: 'semantic-output-v1',
+        action: { status: 'COMPLETED', evidence: [{ field: 'action', quote: 'I placed the phone' }] },
+        requirements: [],
+      }
+    },
+  }
+
+  const srv = await startTestServer({
+    env: { DEV_CONSOLE: '1' },
+    semanticProvider: stubProvider,
+  })
+
+  try {
+    // Case 1: Valid input makes exactly one provider call (stub)
+    const validRes = await fetch(`${srv.base}/__dev/api/semantic-lab/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gateId: 'beast-01',
+        stageId: 'beast-01-day-1',
+        difficulty: 'standard',
+        fields: {
+          situation: 'At my desk during morning session.',
+          action: 'I placed the phone in another room and held focus.',
+          reflection: 'Removing visual cues helped greatly.',
+        },
+        live: true,
+      }),
+    })
+    assert.equal(validRes.status, 200)
+    const validBody = await validRes.json()
+    assert.equal(validBody.mode, 'live')
+    assert.equal(validBody.provider, 'stub-gemini')
+    assert.equal(callCount, 1, 'Valid input must make exactly one provider call')
+    assert.ok(capturedInput, 'Provider must receive the semantic input')
+    assert.ok(isTrustedSemanticInput(capturedInput), 'Provider must receive a trusted semantic input')
+    assert.equal(capturedInput.context.gate.id, 'beast-01', 'Provider receives server-held gate data')
+    assert.equal(capturedInput.context.stage.id, 'beast-01-day-1', 'Provider receives server-held stage data')
+
+    // Case 2 (Negative control): Invalid input makes zero provider calls and returns SEMANTIC_INPUT_REJECTED
+    const prevCount = callCount
+    const invalidRes = await fetch(`${srv.base}/__dev/api/semantic-lab/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gateId: 'beast-01',
+        stageId: 'beast-01-day-1',
+        difficulty: 'standard',
+        fields: {}, // Missing fields -> validation fails
+        live: true,
+      }),
+    })
+    assert.equal(invalidRes.status, 400)
+    const invalidBody = await invalidRes.json()
+    assert.equal(invalidBody.error, 'SEMANTIC_INPUT_REJECTED')
+    assert.equal(callCount, prevCount, 'Invalid input must make zero provider calls')
+  } finally {
+    await srv.close()
+  }
+})
+

@@ -338,6 +338,7 @@ export function createApp({
           env: semanticLabEnv,
           manifest: API_INDEX,
           clock: commitmentClock,
+          semanticProvider,
           readJson,
           send,
         })
