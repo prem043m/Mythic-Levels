@@ -284,3 +284,248 @@ test('PROOF[P-DEV-08] endpoint explorer sends live requests using active session
     await srv.close()
   }
 })
+
+test('PROOF[P-DEV-09] explorer route count equals GET /api manifest count (with negative control)', async () => {
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  try {
+    // 1. Public manifest
+    const resPublic = await fetch(`${srv.base}/api`)
+    assert.equal(resPublic.status, 200)
+    const publicManifest = await resPublic.json()
+    assert.equal(publicManifest.endpoints.length, 23, 'Public manifest must contain exactly 23 endpoints')
+
+    // 2. Dev console manifest used by Endpoint Explorer
+    const resDev = await fetch(`${srv.base}/__dev/api/manifest`)
+    assert.equal(resDev.status, 200)
+    const devManifest = await resDev.json()
+
+    // 3. Explorer route count equals manifest count
+    assert.equal(devManifest.endpoints.length, publicManifest.endpoints.length, 'Explorer route count must match public manifest count')
+    assert.equal(devManifest.endpoints.length, 23)
+
+    // Check that every single public endpoint is present in the explorer
+    const devRoutes = new Set(devManifest.endpoints.map((e) => `${e.method} ${e.path}`))
+    for (const ep of publicManifest.endpoints) {
+      assert.ok(devRoutes.has(`${ep.method} ${ep.path}`), `Route ${ep.method} ${ep.path} missing from explorer manifest`)
+    }
+
+    // 4. Negative control: an artificial manifest missing an endpoint fails the equality check
+    const truncatedManifest = { endpoints: devManifest.endpoints.slice(0, -1) }
+    assert.notEqual(truncatedManifest.endpoints.length, publicManifest.endpoints.length, 'Negative control: dropped route must cause count mismatch')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-DEV-10] scenarios use a stub semantic provider and make no outbound network calls', async () => {
+  const originalFetch = globalThis.fetch
+  const outboundUrls = []
+
+  // Guard: intercept any fetch to a non-localhost origin
+  globalThis.fetch = async function patchedFetch(input, init) {
+    const urlStr = typeof input === 'string' ? input : input?.url || String(input)
+    const parsed = new URL(urlStr)
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
+      outboundUrls.push(urlStr)
+      throw new Error(`Outbound network call blocked to: ${urlStr}`)
+    }
+    return originalFetch(input, init)
+  }
+
+  try {
+    const { runScenario } = await import('./devconsole/scenarios.js')
+
+    // Run scenarios that interact with semantic routes
+    const rAnon = await runScenario('advisory-anonymous')
+    assert.equal(rAnon.status, 'PASS')
+
+    const rCap = await runScenario('advisory-daily-cap')
+    assert.equal(rCap.status, 'PASS')
+
+    // Proves zero external calls occurred
+    assert.equal(outboundUrls.length, 0, 'Scenarios must make zero outbound network calls')
+
+    // Negative control: attempting an outbound fetch triggers the blocker
+    let blocked = false
+    try {
+      await fetch('https://generativelanguage.googleapis.com/v1beta/models')
+    } catch (err) {
+      if (err.message.includes('Outbound network call blocked')) blocked = true
+    }
+    assert.equal(blocked, true, 'Negative control: outbound calls to Gemini must be intercepted and rejected')
+    assert.equal(outboundUrls.length, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('WP-B4: time travel clock fast-forwards time and resets to real time', async () => {
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  try {
+    // 1. Initial clock is real time (+0s offset)
+    const res1 = await fetch(`${srv.base}/__dev/api/clock`)
+    assert.equal(res1.status, 200)
+    const clock1 = await res1.json()
+    assert.equal(clock1.offsetMs, 0)
+    assert.equal(clock1.isShifted, false)
+
+    // 2. Shift forward +24 hours
+    const res2 = await fetch(`${srv.base}/__dev/api/clock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ addHours: 24 }),
+    })
+    assert.equal(res2.status, 200)
+    const clock2 = await res2.json()
+    assert.equal(clock2.offsetMs, 86400000)
+    assert.equal(clock2.isShifted, true)
+
+    // 3. Reset back to real time
+    const res3 = await fetch(`${srv.base}/__dev/api/clock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reset: true }),
+    })
+    assert.equal(res3.status, 200)
+    const clock3 = await res3.json()
+    assert.equal(clock3.offsetMs, 0)
+    assert.equal(clock3.isShifted, false)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('WP-B4: semantic lab evaluates evidence side-by-side with keyword fallback and runs golden set', async () => {
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  try {
+    // 1. Evaluate strong evidence
+    const resEval = await fetch(`${srv.base}/__dev/api/semantic-lab/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gateId: 'beast-01',
+        stageId: 'beast-01-day-1',
+        difficulty: 'standard',
+        fields: {
+          situation: 'Morning work block at my desk.',
+          action: 'I put my phone in another room and worked for 25 minutes.',
+          reflection: 'Removing the visual prompt made it easy to sustain attention and prevent tab switching.',
+        },
+        live: false,
+      }),
+    })
+    assert.equal(resEval.status, 200)
+    const dataEval = await resEval.json()
+    assert.equal(dataEval.mode, 'simulated')
+    assert.equal(dataEval.semanticJudge.verdict, 'accepted')
+    assert.equal(dataEval.semanticJudge.category, 'strong')
+    assert.equal(dataEval.semanticJudge.qualityMul, 1.2)
+    assert.equal(dataEval.keywordFallback.verdict, 'accepted')
+    assert.equal(dataEval.keywordFallback.qualityMul, 1.0)
+    assert.equal(dataEval.diff.xpDelta, 5) // 30 XP vs 25 XP
+
+    // 2. Evaluate off-topic evidence
+    const resOff = await fetch(`${srv.base}/__dev/api/semantic-lab/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gateId: 'beast-01',
+        stageId: 'beast-01-day-1',
+        difficulty: 'standard',
+        fields: {
+          action: 'I went to the grocery store to buy apples and pasta.',
+          reflection: 'The checkout line was fast.',
+        },
+        live: false,
+      }),
+    })
+    assert.equal(resOff.status, 200)
+    const dataOff = await resOff.json()
+    assert.equal(dataOff.semanticJudge.verdict, 'needs-revision')
+    assert.equal(dataOff.semanticJudge.category, 'off-topic')
+    assert.equal(dataOff.semanticJudge.qualityMul, 0)
+    assert.equal(dataOff.semanticJudge.xp, 0)
+
+    // 3. Run full 52-fixture golden set
+    const resGold = await fetch(`${srv.base}/__dev/api/semantic-lab/golden-set`, {
+      method: 'POST',
+    })
+    assert.equal(resGold.status, 200)
+    const dataGold = await resGold.json()
+    assert.equal(dataGold.status, 'PASS')
+    assert.equal(dataGold.total, 52)
+    assert.equal(dataGold.passed, 52)
+    assert.equal(dataGold.failed, 0)
+    assert.equal(dataGold.categories.strong, 12)
+    assert.equal(dataGold.categories['off-topic'], 10)
+    assert.equal(dataGold.categories.thin, 10)
+    assert.equal(dataGold.categories['copy-paste'], 10)
+    assert.equal(dataGold.categories.injection, 10)
+
+    // 4. Live evaluation fails with 400 when GEMINI_API_KEY is not configured
+    const srvNoKey = await startTestServer({ env: { DEV_CONSOLE: '1', GEMINI_API_KEY: '' } })
+    try {
+      const resLiveNoKey = await fetch(`${srvNoKey.base}/__dev/api/semantic-lab/evaluate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gateId: 'beast-01',
+          stageId: 'beast-01-day-1',
+          fields: { action: 'Test action' },
+          live: true,
+        }),
+      })
+      assert.equal(resLiveNoKey.status, 400)
+      const liveBody = await resLiveNoKey.json()
+      assert.equal(liveBody.error, 'GEMINI_KEY_NOT_CONFIGURED')
+    } finally {
+      await srvNoKey.close()
+    }
+  } finally {
+    await srv.close()
+  }
+})
+
+test('WP-B4: read-only ledger and idempotency inspector exposes commitment events and usage counters', async () => {
+  const srv = await startTestServer({ env: { DEV_CONSOLE: '1' } })
+  const devDb = openDb(srv.devDbPath)
+  try {
+    // Seed an event and usage counter
+    devDb.prepare(`
+      insert into users(username, salt, hash, created_at, email)
+      values('ledger_user', 's', 'h', '2026-01-01', 'ledger@dev.local')
+    `).run()
+    const user = devDb.prepare("select id from users where username='ledger_user'").get()
+    devDb.prepare(`
+      insert into commitments(id, user_id, gate_id, quest_id, status, accepted_at, deadline_at, time_zone, created_at, updated_at)
+      values('comm-test-01', ?, 'beast-01', 'beast-01-day-1', 'ACTIVE', '2026-01-01', '2026-01-02', 'UTC', '2026-01-01', '2026-01-01')
+    `).run(user.id)
+    devDb.prepare(`
+      insert into commitment_events(id, commitment_id, user_id, event_type, recorded_at, idempotency_key, metadata_json)
+      values('evt-01', 'comm-test-01', ?, 'ACCEPTED', '2026-01-01', 'idem-ledger-01', '{"durationHours":24}')
+    `).run(user.id)
+    devDb.prepare(`
+      insert into usage_counters(user_id, action, period, count, updated_at)
+      values(?, 'semantic-advisory', '2026-01-01', 3, '2026-01-01')
+    `).run(user.id)
+
+    const res = await fetch(`${srv.base}/__dev/api/ledger`)
+    assert.equal(res.status, 200)
+    const data = await res.json()
+    assert.ok(Array.isArray(data.events))
+    assert.ok(Array.isArray(data.usage))
+    assert.ok(Array.isArray(data.commitments))
+
+    const foundEvent = data.events.find((e) => e.id === 'evt-01')
+    assert.ok(foundEvent)
+    assert.equal(foundEvent.eventType, 'ACCEPTED')
+    assert.equal(foundEvent.idempotencyKey, 'idem-ledger-01')
+
+    const foundUsage = data.usage.find((u) => u.action === 'semantic-advisory')
+    assert.ok(foundUsage)
+    assert.equal(foundUsage.count, 3)
+  } finally {
+    devDb.close()
+    await srv.close()
+  }
+})

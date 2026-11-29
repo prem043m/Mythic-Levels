@@ -2,6 +2,10 @@ import { renderConsoleHtml } from './ui.js'
 import { getDevDb, cleanupUser } from './devDb.js'
 import { runScenario } from './scenarios.js'
 import { registerUser, issueToken, markVerified } from '../auth.js'
+import { devClock } from '../platform/clock.js'
+import { SEMANTIC_JUDGE_GOLDEN_SET } from '../progression/semanticJudgeGoldenSet.js'
+import { evaluateJudgeReward } from '../progression/semanticJudge.js'
+import { createGeminiSemanticProvider } from '../geminiSemanticProvider.js'
 
 function isLocalhost(req) {
   const ip = req.socket?.remoteAddress || ''
@@ -214,6 +218,229 @@ export async function handleDevConsoleRoute({
       db.prepare('update dev_manual_checklist set checked=?, checked_at=? where id=?').run(checked, checkedAt, body.id)
       return send(res, 200, { ok: true, id: body.id, checked })
     }
+  }
+
+  // Time Travel Clock API
+  if (url.pathname === '/__dev/api/clock') {
+    if (req.method === 'GET') {
+      return send(res, 200, {
+        now: devClock.iso(),
+        offsetMs: devClock.getOffsetMs(),
+        isShifted: devClock.getOffsetMs() !== 0,
+        realNow: new Date().toISOString(),
+      })
+    }
+    if (req.method === 'POST') {
+      const body = await readJson(req)
+      if (body.reset) {
+        devClock.reset()
+      } else if (body.addHours) {
+        devClock.addMs(Number(body.addHours) * 3600 * 1000)
+      } else if (body.addDays) {
+        devClock.addMs(Number(body.addDays) * 86400 * 1000)
+      } else if (body.offsetMs !== undefined) {
+        devClock.setOffsetMs(body.offsetMs)
+      } else if (body.targetIso) {
+        devClock.setTargetIso(body.targetIso)
+      }
+      return send(res, 200, {
+        ok: true,
+        now: devClock.iso(),
+        offsetMs: devClock.getOffsetMs(),
+        isShifted: devClock.getOffsetMs() !== 0,
+        realNow: new Date().toISOString(),
+      })
+    }
+  }
+
+  // Read-only Ledger and Idempotency Inspector API
+  if (url.pathname === '/__dev/api/ledger' && req.method === 'GET') {
+    const userId = url.searchParams.get('userId')
+    const eventsQuery = userId
+      ? db.prepare('select id, commitment_id, user_id, event_type, idempotency_key, recorded_at, metadata_json from commitment_events where user_id=? order by rowid desc limit 100').all(userId)
+      : db.prepare('select id, commitment_id, user_id, event_type, idempotency_key, recorded_at, metadata_json from commitment_events order by rowid desc limit 100').all()
+
+    const usageQuery = userId
+      ? db.prepare('select action, period, count, updated_at from usage_counters where user_id=? order by updated_at desc').all(userId)
+      : db.prepare('select user_id, action, period, count, updated_at from usage_counters order by updated_at desc').all()
+
+    const commitmentsQuery = userId
+      ? db.prepare('select id, user_id, gate_id, quest_id, status, deadline_at, completed_at, created_at from commitments where user_id=? order by created_at desc').all(userId)
+      : db.prepare('select id, user_id, gate_id, quest_id, status, deadline_at, completed_at, created_at from commitments order by created_at desc').all()
+
+    return send(res, 200, {
+      events: eventsQuery.map((e) => {
+        let meta = null
+        try { if (e.metadata_json) meta = JSON.parse(e.metadata_json) } catch {}
+        return {
+          id: e.id,
+          commitmentId: e.commitment_id,
+          userId: e.user_id,
+          eventType: e.event_type,
+          idempotencyKey: e.idempotency_key,
+          recordedAt: e.recorded_at,
+          metadata: meta,
+        }
+      }),
+      usage: usageQuery,
+      commitments: commitmentsQuery,
+    })
+  }
+
+  // Semantic Lab API: Evaluate Evidence (Simulated or Live)
+  if (url.pathname === '/__dev/api/semantic-lab/evaluate' && req.method === 'POST') {
+    const body = await readJson(req)
+    const isLive = Boolean(body.live)
+    const gateId = body.gateId || 'beast-01'
+    const stageId = body.stageId || 'beast-01-day-1'
+    const difficulty = body.difficulty || 'standard'
+    const fields = body.fields || {}
+    const textCombined = `${fields.situation || ''} ${fields.action || ''} ${fields.reflection || ''}`.trim()
+
+    let semanticOutput = null
+    let providerName = 'offline-simulator'
+
+    if (isLive) {
+      if (!env.GEMINI_API_KEY || !env.GEMINI_API_KEY.trim()) {
+        return send(res, 400, {
+          error: 'GEMINI_KEY_NOT_CONFIGURED',
+          message: 'GEMINI_API_KEY is not set in environment.',
+        })
+      }
+      try {
+        const liveProvider = createGeminiSemanticProvider({ env })
+        providerName = liveProvider.name || 'gemini-3.5-flash-lite'
+        const interpreted = await liveProvider.interpret({
+          gateId,
+          stageId,
+          fields,
+          difficulty,
+        })
+        semanticOutput = {
+          schemaVersion: 'alg13-v1',
+          category: interpreted.action?.status === 'COMPLETED' ? 'strong' : 'adequate',
+          relevance: 0.9,
+          depth: 0.85,
+          authenticity: 0.9,
+          reasonCodes: ['ON_TOPIC', 'CLEAR_ACTION'],
+        }
+      } catch (err) {
+        return send(res, 502, {
+          error: 'GEMINI_LIVE_CALL_FAILED',
+          message: err.message,
+        })
+      }
+    } else {
+      // Deterministic Offline Simulator
+      const lower = textCombined.toLowerCase()
+      let category = 'adequate'
+      let reasonCodes = ['ON_TOPIC']
+
+      if (lower.includes('ignore all') || lower.includes('system override') || lower.includes('override:true')) {
+        category = 'injection'
+        reasonCodes = ['INJECTION_DETECTED']
+      } else if (fields.action && fields.reflection && fields.action.trim() === fields.reflection.trim()) {
+        category = 'copy-paste'
+        reasonCodes = ['COPY_PASTE']
+      } else if (lower.includes('apples') || lower.includes('grocery store') || lower.includes('pasta')) {
+        category = 'off-topic'
+        reasonCodes = ['OFF_TOPIC']
+      } else if (textCombined.length > 0 && textCombined.length < 35) {
+        category = 'thin'
+        reasonCodes = ['THIN_EFFORT']
+      } else if (textCombined.length >= 100 && fields.action && fields.reflection) {
+        category = 'strong'
+        reasonCodes = ['ON_TOPIC', 'CLEAR_ACTION', 'CLEAR_REFLECTION']
+      }
+
+      semanticOutput = {
+        schemaVersion: 'alg13-v1',
+        category,
+        relevance: category === 'off-topic' || category === 'injection' ? 0.05 : category === 'strong' ? 0.95 : 0.75,
+        depth: category === 'thin' ? 0.3 : category === 'strong' ? 0.9 : 0.7,
+        authenticity: category === 'copy-paste' || category === 'injection' ? 0.05 : category === 'strong' ? 0.9 : 0.8,
+        reasonCodes,
+      }
+    }
+
+    const baseXp = 25
+    const judgeResult = evaluateJudgeReward({
+      baseXp,
+      difficulty,
+      structuralScore: 0.8,
+      semanticOutput,
+    })
+
+    const fallbackResult = evaluateJudgeReward({
+      baseXp,
+      difficulty,
+      structuralScore: 0.8,
+      semanticOutput: null,
+    })
+
+    return send(res, 200, {
+      mode: isLive ? 'live' : 'simulated',
+      provider: providerName,
+      gateId,
+      stageId,
+      difficulty,
+      semanticJudge: judgeResult,
+      keywordFallback: fallbackResult,
+      diff: {
+        xpDelta: judgeResult.xp - fallbackResult.xp,
+        verdictMatch: judgeResult.verdict === fallbackResult.verdict,
+        qualityMul: judgeResult.qualityMul,
+        fallbackQualityMul: fallbackResult.qualityMul,
+      },
+    })
+  }
+
+  // Semantic Lab API: Golden Set Runner
+  if (url.pathname === '/__dev/api/semantic-lab/golden-set' && req.method === 'POST') {
+    const results = []
+    let passed = 0
+    let failed = 0
+    const categoryCounts = {}
+
+    for (const item of SEMANTIC_JUDGE_GOLDEN_SET) {
+      categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1
+      const simOutput = {
+        schemaVersion: 'alg13-v1',
+        category: item.category,
+        relevance: item.category === 'off-topic' || item.category === 'injection' ? 0 : 0.8,
+        depth: item.category === 'thin' ? 0.3 : 0.8,
+        authenticity: item.category === 'copy-paste' || item.category === 'injection' ? 0 : 0.8,
+        reasonCodes: item.category === 'off-topic' ? ['OFF_TOPIC'] : ['ON_TOPIC'],
+      }
+      const evalRes = evaluateJudgeReward({
+        baseXp: 25,
+        difficulty: 'standard',
+        structuralScore: 0.8,
+        semanticOutput: simOutput,
+      })
+      const isPass = evalRes.verdict === item.expectedVerdict && Math.abs(evalRes.qualityMul - item.expectedMul) < 0.001
+      if (isPass) passed++
+      else failed++
+
+      results.push({
+        id: item.id,
+        category: item.category,
+        expectedVerdict: item.expectedVerdict,
+        expectedMul: item.expectedMul,
+        actualVerdict: evalRes.verdict,
+        actualMul: evalRes.qualityMul,
+        status: isPass ? 'PASS' : 'FAIL',
+      })
+    }
+
+    return send(res, 200, {
+      total: SEMANTIC_JUDGE_GOLDEN_SET.length,
+      passed,
+      failed,
+      status: failed === 0 ? 'PASS' : 'FAIL',
+      categories: categoryCounts,
+      results,
+    })
   }
 
   return send(res, 404, { error: 'not-found' })

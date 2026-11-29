@@ -74,6 +74,20 @@ async function executeStep({
   return { passed, responseData, status: actualStatus, stepObj }
 }
 
+export const stubSemanticProvider = {
+  name: 'stub-semantic-provider',
+  async interpret() {
+    return {
+      schemaVersion: 'semantic-output-v1',
+      action: {
+        status: 'COMPLETED',
+        evidence: [{ field: 'action', quote: 'I listened carefully before responding to the person.' }],
+      },
+      requirements: [],
+    }
+  },
+}
+
 export async function runScenario(scenarioId, { db: externalDb = null, clock = null, baseUrl = null } = {}) {
   const steps = []
   const startTime = Date.now()
@@ -90,6 +104,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
       otpVerifierSecret: 'test-otp-verifier-secret-at-least-32-bytes',
       mailTransport: async () => ({ messageId: 'mock' }),
       semanticDailyUserCap: 20,
+      semanticProvider: stubSemanticProvider,
     })
     server = http.createServer(app)
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -124,7 +139,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Sign in with credentials',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: p },
+        body: { username: u, password: p },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -182,7 +197,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Reject invalid password',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: 'WrongPassword999!' },
+        body: { username: u, password: 'WrongPassword999!' },
         expectedStatus: 401,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -192,7 +207,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Login unverified account',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: p },
+        body: { username: u, password: p },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -258,7 +273,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Old password fails login',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: p1 },
+        body: { username: u, password: p1 },
         expectedStatus: 401,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -268,7 +283,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'New password succeeds login',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: p2 },
+        body: { username: u, password: p2 },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -294,7 +309,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Login player 1',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u1, password: p1 },
+        body: { username: u1, password: p1 },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -382,7 +397,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Login player 2',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u2, password: p1 },
+        body: { username: u2, password: p1 },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -453,7 +468,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Login player',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: p },
+        body: { username: u, password: p },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -504,7 +519,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Login player',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: p },
+        body: { username: u, password: p },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,
@@ -570,7 +585,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
           name: `Rate limit burst probe #${i + 1}`,
           method: 'POST',
           path: '/api/auth/login',
-          body: { login: 'ratelimit_target', password: 'badpassword' },
+          body: { username: 'ratelimit_target', password: 'badpassword' },
           expectedStatus: hit429 ? 429 : (i < 20 ? 401 : 429),
           baseUrl: scenarioBaseUrl,
           steps,
@@ -633,7 +648,7 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         name: 'Login player',
         method: 'POST',
         path: '/api/auth/login',
-        body: { login: u, password: 'password123!' },
+        body: { username: u, password: 'password123!' },
         expectedStatus: 200,
         baseUrl: scenarioBaseUrl,
         steps,

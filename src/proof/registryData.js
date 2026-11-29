@@ -362,4 +362,18 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
     docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#5',
     status: 'active',
   },
+  {
+    id: 'P-DEV-09',
+    title: 'Explorer route count equals GET /api manifest count',
+    area: 'dev-console',
+    docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#5',
+    status: 'active',
+  },
+  {
+    id: 'P-DEV-10',
+    title: 'Scenarios use stub semantic provider with zero outbound network calls',
+    area: 'dev-console',
+    docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#5',
+    status: 'active',
+  },
 ])

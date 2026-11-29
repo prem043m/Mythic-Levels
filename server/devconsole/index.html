@@ -46,11 +46,14 @@
 
     <!-- Navigation Tabs -->
     <nav class="flex flex-wrap gap-2 border-b border-gray-800 pb-3" id="tab-nav">
-      <button onclick="switchTab('endpoints')" id="btn-tab-endpoints" class="px-4 py-2 text-sm font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40">1. Endpoint Explorer</button>
-      <button onclick="switchTab('sessions')" id="btn-tab-sessions" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">2. Session Picker</button>
-      <button onclick="switchTab('scenarios')" id="btn-tab-scenarios" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">3. Scenario Runner</button>
-      <button onclick="switchTab('health')" id="btn-tab-health" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">4. Health & Flags</button>
-      <button onclick="switchTab('checklist')" id="btn-tab-checklist" class="px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400">5. Manual Checklist</button>
+      <button onclick="switchTab('endpoints')" id="btn-tab-endpoints" class="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40">1. Endpoint Explorer</button>
+      <button onclick="switchTab('sessions')" id="btn-tab-sessions" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">2. Session Picker</button>
+      <button onclick="switchTab('scenarios')" id="btn-tab-scenarios" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">3. Scenario Runner</button>
+      <button onclick="switchTab('semantic')" id="btn-tab-semantic" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">4. Semantic Lab</button>
+      <button onclick="switchTab('clock')" id="btn-tab-clock" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">5. Time Travel Clock</button>
+      <button onclick="switchTab('ledger')" id="btn-tab-ledger" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">6. Ledger & Idempotency</button>
+      <button onclick="switchTab('health')" id="btn-tab-health" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">7. Health & Flags</button>
+      <button onclick="switchTab('checklist')" id="btn-tab-checklist" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">8. Manual Checklist</button>
     </nav>
 
     <!-- TAB 1: Endpoint Explorer -->
@@ -166,6 +169,235 @@
       </div>
     </section>
 
+    <!-- TAB 4: Semantic Lab -->
+    <section id="tab-semantic" class="space-y-6 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-5">
+        <div class="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-gray-800">
+          <div>
+            <h2 class="text-lg font-semibold text-gray-200">Semantic Evaluation Lab & Categorical Matrix</h2>
+            <p class="text-xs text-gray-400">Pure ALG-13 categorical evaluation side-by-side with deterministic keyword fallback. Zero network calls by default.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="evaluateSemanticLab(false)" id="btn-eval-sim" class="text-xs px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded shadow transition">Evaluate (Simulated/Offline)</button>
+            <button onclick="evaluateSemanticLab(true)" id="btn-eval-live" class="text-xs px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded shadow transition flex items-center gap-1.5">
+              <span>⚡ Live Gemini Evaluation</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Controls: Gate, Stage, Difficulty -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Gate</label>
+            <select id="sem-gate" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
+              <option value="beast-01">beast-01 (Foundation)</option>
+              <option value="beast-02">beast-02 (Presence)</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Stage</label>
+            <select id="sem-stage" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
+              <option value="beast-01-day-1">beast-01-day-1</option>
+              <option value="beast-01-day-2">beast-01-day-2</option>
+              <option value="beast-01-day-3">beast-01-day-3</option>
+              <option value="beast-01-day-4">beast-01-day-4</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Difficulty</label>
+            <select id="sem-difficulty" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
+              <option value="standard">standard (1.0x)</option>
+              <option value="gentle">gentle (0.9x)</option>
+              <option value="austere">austere (1.15x)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Evidence Inputs -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Situation</label>
+            <textarea id="sem-situation" rows="3" class="w-full bg-gray-900 border border-gray-700 rounded p-2 text-xs text-gray-200 font-mono" placeholder="At my desk during morning session..."></textarea>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Action</label>
+            <textarea id="sem-action" rows="3" class="w-full bg-gray-900 border border-gray-700 rounded p-2 text-xs text-gray-200 font-mono" placeholder="I placed the phone in another room and held focus for 25 minutes."></textarea>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Reflection</label>
+            <textarea id="sem-reflection" rows="3" class="w-full bg-gray-900 border border-gray-700 rounded p-2 text-xs text-gray-200 font-mono" placeholder="Removing visual cues made resisting impulses significantly easier."></textarea>
+          </div>
+        </div>
+
+        <!-- Side-by-Side Comparison Output -->
+        <div id="sem-result-panel" class="hidden space-y-4 pt-4 border-t border-gray-800">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400 font-mono">Side-by-Side Evaluation Comparison</h3>
+            <span id="sem-mode-badge" class="text-xs px-2 py-0.5 rounded font-mono bg-blue-900 text-blue-200">mode: simulated</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Left: Semantic Judge (ALG-13) -->
+            <div class="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
+              <div class="flex justify-between items-center">
+                <span class="text-xs font-bold text-amber-300 uppercase tracking-wider">Semantic Judge (ALG-13)</span>
+                <span id="res-sem-verdict" class="text-xs px-2 py-0.5 rounded font-mono font-bold bg-emerald-900 text-emerald-300">accepted</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <div><span class="text-gray-500">Category:</span> <span id="res-sem-category" class="font-mono text-gray-200 font-semibold">strong</span></div>
+                <div><span class="text-gray-500">qualityMul:</span> <span id="res-sem-quality" class="font-mono text-amber-300 font-bold">1.2</span></div>
+                <div><span class="text-gray-500">XP Awarded:</span> <span id="res-sem-xp" class="font-mono text-emerald-300 font-bold">30 XP</span></div>
+                <div><span class="text-gray-500">Structural:</span> <span id="res-sem-struct" class="font-mono text-gray-300">0.80</span></div>
+              </div>
+              <div>
+                <span class="text-[10px] text-gray-500 uppercase">Reason Codes</span>
+                <div id="res-sem-reasons" class="flex flex-wrap gap-1 mt-1"></div>
+              </div>
+            </div>
+
+            <!-- Right: Deterministic Keyword Fallback -->
+            <div class="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
+              <div class="flex justify-between items-center">
+                <span class="text-xs font-bold text-blue-300 uppercase tracking-wider">Keyword Fallback (Deterministic)</span>
+                <span id="res-fall-verdict" class="text-xs px-2 py-0.5 rounded font-mono font-bold bg-emerald-900 text-emerald-300">accepted</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <div><span class="text-gray-500">Multiplier:</span> <span class="font-mono text-gray-300">1.0 (baseline)</span></div>
+                <div><span class="text-gray-500">qualityMul:</span> <span class="font-mono text-gray-300 font-bold">1.0</span></div>
+                <div><span class="text-gray-500">XP Awarded:</span> <span id="res-fall-xp" class="font-mono text-blue-300 font-bold">25 XP</span></div>
+                <div><span class="text-gray-500">Fallback Flag:</span> <span class="font-mono text-amber-400 font-semibold">true</span></div>
+              </div>
+              <div class="p-2.5 rounded bg-gray-950 border border-gray-800 text-[11px] text-gray-400" id="res-diff-summary">
+                Comparing semantic vs deterministic rewards...
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Golden Set Calibration Runner -->
+        <div class="pt-6 border-t border-gray-800 space-y-3">
+          <div class="flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h3 class="text-sm font-semibold text-gray-200">ALG-13 Synthetic Golden Set Calibration</h3>
+              <p class="text-xs text-gray-400">52 synthetic test fixtures (strong 12, off-topic 10, thin 10, copy-paste 10, injection 10). Zero real player text.</p>
+            </div>
+            <button onclick="runGoldenSet()" id="btn-goldenset" class="text-xs px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded shadow transition">Run Golden Set (52 Fixtures)</button>
+          </div>
+          <div id="goldenset-summary" class="hidden p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
+            <div class="flex justify-between items-center">
+              <span id="goldenset-status-badge" class="px-2.5 py-1 text-xs font-bold rounded font-mono bg-emerald-900 text-emerald-200">ALL 52 PASSED</span>
+              <span id="goldenset-counts" class="text-xs text-gray-300 font-mono">52 / 52 Passed</span>
+            </div>
+            <div id="goldenset-items" class="max-h-[300px] overflow-y-auto space-y-1 font-mono text-xs pr-1"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Time Travel Clock -->
+    <section id="tab-clock" class="space-y-6 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-6">
+        <div>
+          <h2 class="text-lg font-semibold text-gray-200">Time Travel Clock Control</h2>
+          <p class="text-xs text-gray-400">Mutates the injected server devClock in development. Affects commitments, deadline expiries, daily quest resets, and usage counters.</p>
+        </div>
+
+        <!-- Clock Status Card -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-1">
+            <span class="text-xs text-gray-500 uppercase tracking-wider font-mono">Virtual Server Clock</span>
+            <div id="clock-virtual-iso" class="text-sm font-mono font-bold text-amber-300">Loading...</div>
+          </div>
+          <div class="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-1">
+            <span class="text-xs text-gray-500 uppercase tracking-wider font-mono">Real Host Clock</span>
+            <div id="clock-real-iso" class="text-sm font-mono text-gray-400">Loading...</div>
+          </div>
+          <div class="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-1">
+            <span class="text-xs text-gray-500 uppercase tracking-wider font-mono">Active Offset</span>
+            <div id="clock-offset-display" class="text-sm font-mono font-bold text-gray-200">+0s (Real-time)</div>
+          </div>
+        </div>
+
+        <!-- Quick Jump Buttons -->
+        <div class="space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400 font-mono">Fast-Forward Presets</h3>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="shiftClock({ addHours: 1 })" class="px-3 py-1.5 text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono border border-gray-700">+1 Hour</button>
+            <button onclick="shiftClock({ addHours: 24 })" class="px-3 py-1.5 text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono border border-gray-700">+24 Hours (Tomorrow)</button>
+            <button onclick="shiftClock({ addDays: 3 })" class="px-3 py-1.5 text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono border border-gray-700">+3 Days (Lapse window)</button>
+            <button onclick="shiftClock({ addDays: 7 })" class="px-3 py-1.5 text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono border border-gray-700">+7 Days (1 Week)</button>
+            <button onclick="shiftClock({ addDays: 30 })" class="px-3 py-1.5 text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono border border-gray-700">+30 Days (1 Month)</button>
+            <button onclick="shiftClock({ reset: true })" class="px-3 py-1.5 text-xs bg-rose-900/60 hover:bg-rose-900 text-rose-200 rounded font-mono border border-rose-800">Reset to Real Time</button>
+          </div>
+        </div>
+
+        <!-- Custom Target Input -->
+        <div class="space-y-2 pt-2 border-t border-gray-800">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-400 font-mono">Set Custom Virtual Time</h3>
+          <div class="flex flex-wrap items-center gap-3">
+            <input type="datetime-local" id="input-custom-clock" class="bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-amber-200 font-mono">
+            <button onclick="setCustomClock()" class="px-4 py-1.5 text-xs bg-amber-500 hover:bg-amber-400 text-black font-bold rounded shadow transition">Set Virtual Time</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: Ledger & Idempotency Inspector -->
+    <section id="tab-ledger" class="space-y-6 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-6">
+        <div class="flex justify-between items-center">
+          <div>
+            <h2 class="text-lg font-semibold text-gray-200">Read-Only Ledger & Idempotency Inspector</h2>
+            <p class="text-xs text-gray-400">Audits recorded commitment events, replay keys, and usage rate counters. Sanitized: zero passwords, tokens, or reflection text.</p>
+          </div>
+          <button onclick="loadLedger()" class="px-3 py-1.5 text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 rounded font-mono border border-gray-700">Refresh Ledger</button>
+        </div>
+
+        <!-- Events Ledger Table -->
+        <div class="space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-300 font-mono">Commitment Events</h3>
+          <div class="overflow-x-auto border border-gray-800 rounded-lg">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-gray-950 text-gray-400 font-mono">
+                <tr>
+                  <th class="p-2.5">ID</th>
+                  <th class="p-2.5">Event Type</th>
+                  <th class="p-2.5">Commitment ID</th>
+                  <th class="p-2.5">User ID</th>
+                  <th class="p-2.5">Idempotency Key</th>
+                  <th class="p-2.5">Recorded At</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-events-body" class="divide-y divide-gray-800/60 font-mono">
+                <tr><td colspan="6" class="p-4 text-center text-gray-500">Loading commitment events...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Usage Counters Table -->
+        <div class="space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-blue-300 font-mono">Daily Usage Counters</h3>
+          <div class="overflow-x-auto border border-gray-800 rounded-lg">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-gray-950 text-gray-400 font-mono">
+                <tr>
+                  <th class="p-2.5">Action</th>
+                  <th class="p-2.5">Period (Date)</th>
+                  <th class="p-2.5">User ID</th>
+                  <th class="p-2.5">Count</th>
+                  <th class="p-2.5">Updated At</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-usage-body" class="divide-y divide-gray-800/60 font-mono">
+                <tr><td colspan="5" class="p-4 text-center text-gray-500">Loading usage counters...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- TAB 4: Health & Diagnostics -->
     <section id="tab-health" class="space-y-4 hidden">
       <div class="card-panel p-6 rounded-xl space-y-4">
@@ -195,7 +427,7 @@
 
     const SAMPLES = {
       'POST /api/auth/register': { username: 'dev_player_1', password: 'StrongPassword123!', email: 'player1@dev.local' },
-      'POST /api/auth/login': { login: 'dev_player_1', password: 'StrongPassword123!' },
+      'POST /api/auth/login': { username: 'dev_player_1', password: 'StrongPassword123!' },
       'POST /api/auth/verify': { token: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' },
       'POST /api/auth/verify-otp': { code: '123456' },
       'POST /api/auth/forgot': { email: 'player1@dev.local' },
@@ -250,17 +482,21 @@
     }
 
     function switchTab(tabId) {
-      ['endpoints', 'sessions', 'scenarios', 'health', 'checklist'].forEach(t => {
-        document.getElementById('tab-' + t).classList.add('hidden');
+      ['endpoints', 'sessions', 'scenarios', 'semantic', 'clock', 'ledger', 'health', 'checklist'].forEach(t => {
+        const el = document.getElementById('tab-' + t);
+        if (el) el.classList.add('hidden');
         const b = document.getElementById('btn-tab-' + t);
-        if (b) b.className = 'px-4 py-2 text-sm font-medium rounded-lg hover:bg-gray-800 text-gray-400';
+        if (b) b.className = 'px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400';
       });
-      document.getElementById('tab-' + tabId).classList.remove('hidden');
+      const target = document.getElementById('tab-' + tabId);
+      if (target) target.classList.remove('hidden');
       const activeBtn = document.getElementById('btn-tab-' + tabId);
-      if (activeBtn) activeBtn.className = 'px-4 py-2 text-sm font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      if (activeBtn) activeBtn.className = 'px-3.5 py-1.5 text-xs font-medium rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40';
       if (tabId === 'endpoints') loadEndpoints();
       if (tabId === 'sessions') loadSessions();
       if (tabId === 'scenarios') renderScenariosGrid();
+      if (tabId === 'clock') loadClock();
+      if (tabId === 'ledger') loadLedger();
       if (tabId === 'health') loadHealth();
       if (tabId === 'checklist') loadChecklist();
       updateSessionBanner();
@@ -640,6 +876,185 @@
         body: JSON.stringify({ id, checked }),
       });
       loadChecklist();
+    }
+
+    async function evaluateSemanticLab(isLive) {
+      const gateId = document.getElementById('sem-gate').value;
+      const stageId = document.getElementById('sem-stage').value;
+      const difficulty = document.getElementById('sem-difficulty').value;
+      const situation = document.getElementById('sem-situation').value;
+      const action = document.getElementById('sem-action').value;
+      const reflection = document.getElementById('sem-reflection').value;
+
+      const btnSim = document.getElementById('btn-eval-sim');
+      const btnLive = document.getElementById('btn-eval-live');
+      if (btnSim) btnSim.disabled = true;
+      if (btnLive) btnLive.disabled = true;
+
+      try {
+        const res = await fetch('/__dev/api/semantic-lab/evaluate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            gateId,
+            stageId,
+            difficulty,
+            fields: { situation, action, reflection },
+            live: isLive
+          })
+        });
+        const data = await res.json();
+        if (res.status >= 400) {
+          alert('Evaluation error (' + (data.error || res.status) + '): ' + (data.message || 'Failed'));
+          return;
+        }
+
+        document.getElementById('sem-result-panel').classList.remove('hidden');
+        document.getElementById('sem-mode-badge').textContent = 'mode: ' + data.mode + ' (' + data.provider + ')';
+        document.getElementById('sem-mode-badge').className = 'text-xs px-2 py-0.5 rounded font-mono ' +
+          (data.mode === 'live' ? 'bg-amber-900 text-amber-200' : 'bg-blue-900 text-blue-200');
+
+        // Left: Semantic Judge
+        const sj = data.semanticJudge;
+        document.getElementById('res-sem-verdict').textContent = sj.verdict;
+        document.getElementById('res-sem-verdict').className = 'text-xs px-2 py-0.5 rounded font-mono font-bold ' +
+          (sj.verdict === 'accepted' ? 'bg-emerald-900 text-emerald-300' : 'bg-rose-900 text-rose-300');
+        document.getElementById('res-sem-category').textContent = sj.category || 'none';
+        document.getElementById('res-sem-quality').textContent = sj.qualityMul !== undefined ? sj.qualityMul.toFixed(2) : '-';
+        document.getElementById('res-sem-xp').textContent = (sj.xp || 0) + ' XP';
+        document.getElementById('res-sem-struct').textContent = sj.structuralScore !== undefined ? sj.structuralScore.toFixed(2) : '-';
+
+        const reasonsEl = document.getElementById('res-sem-reasons');
+        reasonsEl.innerHTML = (sj.reasonCodes || []).map(r => `
+          <span class="px-1.5 py-0.5 rounded text-[10px] bg-gray-800 text-gray-300 font-mono">${r}</span>
+        `).join('') || '<span class="text-gray-500 text-[10px]">None</span>';
+
+        // Right: Fallback
+        const kf = data.keywordFallback;
+        document.getElementById('res-fall-verdict').textContent = kf.verdict;
+        document.getElementById('res-fall-xp').textContent = (kf.xp || 0) + ' XP';
+
+        const diffEl = document.getElementById('res-diff-summary');
+        const xpDelta = data.diff.xpDelta;
+        diffEl.innerHTML = `
+          <p><span class="text-gray-500">XP Difference:</span> <strong class="${xpDelta > 0 ? 'text-emerald-400' : xpDelta < 0 ? 'text-rose-400' : 'text-gray-300'}">${xpDelta > 0 ? '+' + xpDelta : xpDelta} XP</strong> compared to deterministic keyword fallback.</p>
+          <p><span class="text-gray-500">Verdict Match:</span> <span class="font-mono ${data.diff.verdictMatch ? 'text-emerald-400' : 'text-amber-400'}">${data.diff.verdictMatch ? 'Yes (both ' + sj.verdict + ')' : 'No (Semantic: ' + sj.verdict + ', Fallback: ' + kf.verdict + ')'}</span></p>
+        `;
+      } catch (err) {
+        alert('Request failed: ' + err.message);
+      } finally {
+        if (btnSim) btnSim.disabled = false;
+        if (btnLive) btnLive.disabled = false;
+      }
+    }
+
+    async function runGoldenSet() {
+      const btn = document.getElementById('btn-goldenset');
+      btn.disabled = true;
+      btn.textContent = 'Running Golden Set...';
+
+      try {
+        const res = await fetch('/__dev/api/semantic-lab/golden-set', { method: 'POST' });
+        const data = await res.json();
+        document.getElementById('goldenset-summary').classList.remove('hidden');
+        const statusBadge = document.getElementById('goldenset-status-badge');
+        statusBadge.textContent = data.status === 'PASS' ? `ALL ${data.total} PASSED` : `${data.failed} FAILED`;
+        statusBadge.className = 'px-2.5 py-1 text-xs font-bold rounded font-mono ' +
+          (data.status === 'PASS' ? 'bg-emerald-900 text-emerald-200' : 'bg-rose-900 text-rose-200');
+
+        document.getElementById('goldenset-counts').textContent = `${data.passed} / ${data.total} Passed`;
+        const itemsEl = document.getElementById('goldenset-items');
+        itemsEl.innerHTML = data.results.map(r => `
+          <div class="flex items-center justify-between p-1.5 rounded bg-gray-950 border border-gray-800">
+            <div class="flex items-center gap-2">
+              <span class="${r.status === 'PASS' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}">[${r.status}]</span>
+              <span class="text-gray-300 font-mono">${r.id}</span>
+              <span class="text-gray-500">(${r.category})</span>
+            </div>
+            <div class="text-[10px] text-gray-400">
+              Exp: ${r.expectedVerdict} (${r.expectedMul}x) · Act: ${r.actualVerdict} (${r.actualMul}x)
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        alert('Golden set execution failed: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Golden Set (52 Fixtures)';
+      }
+    }
+
+    async function loadClock() {
+      try {
+        const res = await fetch('/__dev/api/clock');
+        const d = await res.json();
+        document.getElementById('clock-virtual-iso').textContent = d.now;
+        document.getElementById('clock-real-iso').textContent = d.realNow;
+        const offsetSec = Math.round(d.offsetMs / 1000);
+        document.getElementById('clock-offset-display').textContent = d.isShifted
+          ? (offsetSec > 0 ? '+' : '') + offsetSec + 's (' + (d.offsetMs / 86400000).toFixed(2) + ' days)'
+          : '+0s (Real-time)';
+        document.getElementById('clock-offset-display').className = 'text-sm font-mono font-bold ' +
+          (d.isShifted ? 'text-amber-400' : 'text-emerald-400');
+      } catch (err) {
+        document.getElementById('clock-virtual-iso').textContent = 'Error loading clock';
+      }
+    }
+
+    async function shiftClock(params) {
+      await fetch('/__dev/api/clock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      loadClock();
+    }
+
+    async function setCustomClock() {
+      const val = document.getElementById('input-custom-clock').value;
+      if (!val) return;
+      const iso = new Date(val).toISOString();
+      await shiftClock({ targetIso: iso });
+    }
+
+    async function loadLedger() {
+      try {
+        const res = await fetch('/__dev/api/ledger');
+        const d = await res.json();
+
+        const eventsBody = document.getElementById('ledger-events-body');
+        if (d.events && d.events.length > 0) {
+          eventsBody.innerHTML = d.events.map(e => `
+            <tr class="hover:bg-gray-900/50">
+              <td class="p-2.5 text-gray-400">${e.id}</td>
+              <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] bg-amber-950 text-amber-300 font-bold">${e.eventType}</span></td>
+              <td class="p-2.5 text-gray-300 truncate max-w-[120px]">${e.commitmentId}</td>
+              <td class="p-2.5 text-gray-400">${e.userId}</td>
+              <td class="p-2.5 text-gray-500 truncate max-w-[140px]">${e.idempotencyKey || '-'}</td>
+              <td class="p-2.5 text-gray-400">${e.recordedAt}</td>
+            </tr>
+          `).join('');
+        } else {
+          eventsBody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-gray-500">No commitment events recorded yet.</td></tr>';
+        }
+
+        const usageBody = document.getElementById('ledger-usage-body');
+        if (d.usage && d.usage.length > 0) {
+          usageBody.innerHTML = d.usage.map(u => `
+            <tr class="hover:bg-gray-900/50">
+              <td class="p-2.5 text-blue-300 font-semibold">${u.action}</td>
+              <td class="p-2.5 text-gray-300">${u.period}</td>
+              <td class="p-2.5 text-gray-400">${u.user_id}</td>
+              <td class="p-2.5 text-amber-300 font-bold">${u.count}</td>
+              <td class="p-2.5 text-gray-500">${u.updated_at}</td>
+            </tr>
+          `).join('');
+        } else {
+          usageBody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-gray-500">No usage counter records found.</td></tr>';
+        }
+      } catch (err) {
+        document.getElementById('ledger-events-body').innerHTML = '<tr><td colspan="6" class="p-4 text-center text-rose-400">Failed to load ledger.</td></tr>';
+      }
     }
 
     updateSessionBanner();
