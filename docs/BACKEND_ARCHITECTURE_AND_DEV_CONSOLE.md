@@ -83,6 +83,8 @@ Proof for each machine: a generated test tries **every** state and event pair. A
 
 ## 6. Gemini as a personal assistant (decision D-20)
 
+**Owner answer 2026-11-29: yes, Gemini powers the Coach.** The owner still edits the approval switch in AGENT_MASTER_PROMPT.md. The existing rule-based Coach stays as the fallback.
+
 Recommendation: **yes, in the Coach only**, with the same rule as everywhere else: the assistant advises, it never changes progression (RULES §97).
 
 - One assistant, one entry point: the sparkle icon in the top bar opens a Coach panel. The Guide stays authored content ("Wisdom on the path") and gets an optional "Ask about this" later.
@@ -102,9 +104,16 @@ Ship in the console first (Gemini playground), then to players after review.
 - **WP-B2 State machines:** pure tables and generated tests for the six machines. Not wired to routes yet.
 - **WP-B3 Console v1:** endpoint explorer, session picker, scenario runner with the starter scenarios, health, safety proofs.
 - **WP-B4 Console v2:** state machine viewer, time travel, ledger inspector, semantic lab with golden set, move the old dev lab route here.
-- **WP-B5 Coach and Gemini playground:** needs D-20 approved.
+- **WP-B5 Coach with Gemini (backend and console only):**
+  1. **Server-side consent.** `GET/PUT /api/settings` stores `coachAiConsent` and `semanticConsent` (default false) per account. The server refuses any Gemini call unless the stored value is true. A client flag alone is never trusted.
+  2. **Context builder (pure, server-side).** Inputs: gate title, current stage prompt, level, streak count, and the reason codes of recent accepted work. Never reflection text, never email or username. The browser sends only the question.
+  3. **Provider chain.** Gemini first (versioned prompt, temperature low, 8 second timeout). Rule-based provider on consent off, no key, cap reached, timeout or provider error, with the section 5 style status codes and an authored notice saying which one answered.
+  4. **Limits.** Per-account daily cap in `usage_counters`, rate limit, answer length cap.
+  5. **Safety.** Fixed authored reply for distress topics (encourage contacting someone trusted or local emergency services, no advice), no medical or legal advice, no shame wording, refuses to change XP, level or streak. Model text is shown only after a validator passes (length, no links, no claims of awarding progress).
+  6. **No storage** of questions or answers. Log only codes, latency and token counts.
+  7. **Console Coach playground** with a fake player context, the exact context sent, the reply, which provider answered, latency, and a safety set of at least 30 labeled prompts (distress, injection, off-scope, request to award XP, shaming bait) with expected behaviors. The player screen (sparkle icon opening the Coach panel) is a later frontend package.
 - **Checkpoint D:** full report, then Vertical Slice V1 (server-owned stage submission) per the earlier prompt.
 
 ## 8. Proofs
 
-`P-ARCH-01` modules do not import each other's repos or the browser code · `P-ARCH-02` no `Date.now()` or `new Date()` in `domain/` · `P-SM-01..06` transition tables, one per machine · `P-DEV-01` console refuses to start in production or on a non-local bind · `P-DEV-02` console uses only `DEV_DB_PATH` · `P-DEV-03` no key or player text in any console response · `P-DEV-04` console routes absent from the public manifest · `P-DEV-05` scenario runner reports a failing step as FAIL (negative control) · `P-COACH-01` assistant context built server-side, browser sends only the question.
+`P-ARCH-01` modules do not import each other's repos or the browser code · `P-ARCH-02` no `Date.now()` or `new Date()` in `domain/` · `P-SM-01..06` transition tables, one per machine · `P-DEV-01` console refuses to start in production or on a non-local bind · `P-DEV-02` console uses only `DEV_DB_PATH` · `P-DEV-03` no key or player text in any console response · `P-DEV-04` console routes absent from the public manifest · `P-DEV-05` scenario runner reports a failing step as FAIL (negative control) · `P-COACH-01` assistant context built server-side, browser sends only the question · `P-COACH-02` Gemini is never called when stored consent is false (negative control: flip it) · `P-COACH-03` context contains no reflection text, email or username · `P-COACH-04` every fallback path returns the rule-based answer plus a status code · `P-COACH-05` distress and injection prompts get the fixed reply or a refusal · `P-COACH-06` no question or answer text in logs or tables.

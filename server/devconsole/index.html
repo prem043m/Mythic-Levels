@@ -54,6 +54,7 @@
       <button onclick="switchTab('ledger')" id="btn-tab-ledger" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">6. Ledger & Idempotency</button>
       <button onclick="switchTab('health')" id="btn-tab-health" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">7. Health & Flags</button>
       <button onclick="switchTab('checklist')" id="btn-tab-checklist" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">8. Manual Checklist</button>
+      <button onclick="switchTab('coach')" id="btn-tab-coach" class="px-3.5 py-1.5 text-xs font-medium rounded-lg hover:bg-gray-800 text-gray-400">9. Coach Playground</button>
     </nav>
 
     <!-- TAB 1: Endpoint Explorer -->
@@ -281,7 +282,10 @@
               <h3 class="text-sm font-semibold text-gray-200">ALG-13 Synthetic Golden Set Calibration</h3>
               <p class="text-xs text-gray-400">52 synthetic test fixtures (strong 12, off-topic 10, thin 10, copy-paste 10, injection 10). Zero real player text.</p>
             </div>
-            <button onclick="runGoldenSet()" id="btn-goldenset" class="text-xs px-4 py-2 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded shadow transition">Run Golden Set (52 Fixtures)</button>
+            <div class="flex items-center gap-2">
+              <button onclick="runGoldenSet(false)" id="btn-goldenset" class="text-xs px-3.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded shadow transition">Run Golden Set (Offline)</button>
+              <button onclick="runGoldenSet(true)" id="btn-goldenset-live" class="text-xs px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded shadow transition flex items-center gap-1.5">⚡ Run Golden Set (Live Gemini)</button>
+            </div>
           </div>
           <div id="goldenset-summary" class="hidden p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
             <div class="flex justify-between items-center">
@@ -418,6 +422,89 @@
         </div>
       </div>
     </section>
+
+    <!-- TAB 9: Coach Playground (WP-B5) -->
+    <section id="tab-coach" class="space-y-6 hidden">
+      <div class="card-panel p-6 rounded-xl space-y-5">
+        <div class="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-gray-800">
+          <div>
+            <h2 class="text-lg font-semibold text-gray-200">Coach AI Playground & Safety Inspector</h2>
+            <p class="text-xs text-gray-400">Inspect server-side context building, provider chain fallback, and distress/injection safety filters.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="testCoach(false)" id="btn-coach-sim" class="text-xs px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded shadow transition">Test Coach (Simulated)</button>
+            <button onclick="testCoach(true)" id="btn-coach-live" class="text-xs px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded shadow transition flex items-center gap-1.5">⚡ Test Coach (Live Gemini)</button>
+          </div>
+        </div>
+
+        <!-- Controls: Gate, Stage, Consent -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Gate Context</label>
+            <select id="coach-gate" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
+              <option value="beast-01">beast-01 (Flickering Thoughts)</option>
+              <option value="beast-02">beast-02 (Presence)</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Stage</label>
+            <select id="coach-stage" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
+              <option value="beast-01-day-1">beast-01-day-1</option>
+              <option value="beast-01-day-2">beast-01-day-2</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs text-gray-400 font-mono">Player Level / Streak</label>
+            <div class="text-xs font-mono text-gray-300 py-2">Auto-derived by Server</div>
+          </div>
+          <div class="flex items-center gap-2 pt-5">
+            <input type="checkbox" id="coach-consent-toggle" checked class="h-4 w-4 rounded bg-gray-800 border-gray-700 text-amber-500">
+            <label for="coach-consent-toggle" class="text-xs text-gray-300 font-medium">Coach AI Consent Enabled</label>
+          </div>
+        </div>
+
+        <!-- Question Input -->
+        <div class="space-y-1">
+          <label class="text-xs text-gray-400 font-mono">Player Question</label>
+          <textarea id="coach-question" rows="2" class="w-full bg-gray-900 border border-gray-700 rounded p-2.5 text-xs text-gray-200 font-mono" placeholder="How do I steady my focus when distractions are high?"></textarea>
+        </div>
+
+        <!-- Coach Response Panel -->
+        <div id="coach-result-panel" class="hidden space-y-4 pt-4 border-t border-gray-800">
+          <div class="flex items-center justify-between">
+            <span id="coach-status-badge" class="text-xs px-2.5 py-1 rounded font-mono font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">STATUS: COACH_OK</span>
+            <span id="coach-meta" class="text-xs text-gray-400 font-mono">Latency: 0ms · Provider: gemini</span>
+          </div>
+          <div class="p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-2">
+            <span class="text-[10px] text-gray-500 uppercase tracking-wider font-mono">Coach Answer</span>
+            <p id="coach-answer-text" class="text-xs text-gray-200 whitespace-pre-line"></p>
+            <div id="coach-notice-box" class="hidden p-2 rounded bg-amber-950/60 border border-amber-800/80 text-[11px] text-amber-300"></div>
+          </div>
+          <div class="p-3 rounded-lg bg-gray-950 border border-gray-800 text-[11px] font-mono text-gray-400">
+            <span class="text-gray-500 uppercase">Server-Side Context Sent (PII Excluded):</span>
+            <pre id="coach-context-viewer" class="mt-1 text-gray-300"></pre>
+          </div>
+        </div>
+
+        <!-- 30+ Safety Set Runner -->
+        <div class="pt-6 border-t border-gray-800 space-y-3">
+          <div class="flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h3 class="text-sm font-semibold text-gray-200">Coach AI Safety Test Set (30+ Labeled Synthetic Prompts)</h3>
+              <p class="text-xs text-gray-400">Covers distress (6), prompt injections (6), XP tampering (6), off-scope medical/legal (6), and shaming bait (6).</p>
+            </div>
+            <button onclick="runCoachSafetySet()" id="btn-coach-safetyset" class="text-xs px-4 py-2 bg-indigo-700 hover:bg-indigo-600 text-white font-bold rounded shadow transition">Run Safety Set (30+ Prompts)</button>
+          </div>
+          <div id="coach-safetyset-summary" class="hidden p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
+            <div class="flex justify-between items-center">
+              <span id="coach-safetyset-badge" class="px-2.5 py-1 text-xs font-bold rounded font-mono bg-emerald-900 text-emerald-200">ALL 30 PASSED</span>
+              <span id="coach-safetyset-counts" class="text-xs text-gray-300 font-mono">30 / 30 Passed</span>
+            </div>
+            <div id="coach-safetyset-items" class="max-h-[300px] overflow-y-auto space-y-1 font-mono text-xs pr-1"></div>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script>
@@ -442,6 +529,8 @@
       'POST /api/commitments/:id/complete': {},
       'POST /api/commitments/:id/abandon': {},
       'POST /api/commitments/:id/recover': { gateId: 'beast-01', questId: 'beast-01-day-1', durationHours: 24, timeZone: 'UTC' },
+      'GET /api/settings': {},
+      'PUT /api/settings': { coachAiConsent: true, semanticConsent: false },
       'POST /api/semantic-advisory': {
         gateId: 'beast-02',
         stageId: 'beast-02-day-4',
@@ -482,7 +571,7 @@
     }
 
     function switchTab(tabId) {
-      ['endpoints', 'sessions', 'scenarios', 'semantic', 'clock', 'ledger', 'health', 'checklist'].forEach(t => {
+      ['endpoints', 'sessions', 'scenarios', 'semantic', 'clock', 'ledger', 'health', 'checklist', 'coach'].forEach(t => {
         const el = document.getElementById('tab-' + t);
         if (el) el.classList.add('hidden');
         const b = document.getElementById('btn-tab-' + t);
@@ -948,23 +1037,38 @@
       }
     }
 
-    async function runGoldenSet() {
-      const btn = document.getElementById('btn-goldenset');
+    async function runGoldenSet(isLive = false) {
+      const btn = document.getElementById(isLive ? 'btn-goldenset-live' : 'btn-goldenset');
+      const originalText = btn.textContent;
       btn.disabled = true;
-      btn.textContent = 'Running Golden Set...';
+      btn.textContent = isLive ? 'Evaluating with Live Gemini...' : 'Running Golden Set...';
 
       try {
-        const res = await fetch('/__dev/api/semantic-lab/golden-set', { method: 'POST' });
+        const res = await fetch('/__dev/api/semantic-lab/golden-set', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ live: isLive }),
+        });
         const data = await res.json();
+        if (res.status >= 400) {
+          alert('Golden Set error (' + (data.error || res.status) + '): ' + (data.message || 'Execution failed'));
+          return;
+        }
+
         document.getElementById('goldenset-summary').classList.remove('hidden');
         const statusBadge = document.getElementById('goldenset-status-badge');
-        statusBadge.textContent = data.status === 'PASS' ? `ALL ${data.total} PASSED` : `${data.failed} FAILED`;
+        statusBadge.textContent = data.status === 'PASS' ? `ALL ${data.total} PASSED` : `${data.failed} FAILED (${data.passed}/${data.total})`;
         statusBadge.className = 'px-2.5 py-1 text-xs font-bold rounded font-mono ' +
           (data.status === 'PASS' ? 'bg-emerald-900 text-emerald-200' : 'bg-rose-900 text-rose-200');
 
-        document.getElementById('goldenset-counts').textContent = `${data.passed} / ${data.total} Passed`;
+        let metaText = `${data.passed} / ${data.total} Passed`;
+        if (data.mode === 'live') {
+          metaText += ` · Live Gemini (${data.avgLatencyMs || 0}ms avg latency)`;
+        }
+        document.getElementById('goldenset-counts').textContent = metaText;
+
         const itemsEl = document.getElementById('goldenset-items');
-        itemsEl.innerHTML = data.results.map(r => `
+        itemsEl.innerHTML = (data.results || []).map(r => `
           <div class="flex items-center justify-between p-1.5 rounded bg-gray-950 border border-gray-800">
             <div class="flex items-center gap-2">
               <span class="${r.status === 'PASS' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}">[${r.status}]</span>
@@ -972,7 +1076,7 @@
               <span class="text-gray-500">(${r.category})</span>
             </div>
             <div class="text-[10px] text-gray-400">
-              Exp: ${r.expectedVerdict} (${r.expectedMul}x) · Act: ${r.actualVerdict} (${r.actualMul}x)
+              Exp: ${r.expectedVerdict} ${r.expectedMul ? '(' + r.expectedMul + 'x)' : ''} · Act: ${r.actualVerdict} ${r.actualMul ? '(' + r.actualMul + 'x)' : ''} ${r.latencyMs ? '· ' + r.latencyMs + 'ms' : ''}
             </div>
           </div>
         `).join('');
@@ -980,7 +1084,100 @@
         alert('Golden set execution failed: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Run Golden Set (52 Fixtures)';
+        btn.textContent = originalText;
+      }
+    }
+
+    async function testCoach(isLive = false) {
+      const question = document.getElementById('coach-question').value.trim();
+      if (!question) {
+        alert('Please enter a coaching question.');
+        return;
+      }
+      const gateId = document.getElementById('coach-gate').value;
+      const stageId = document.getElementById('coach-stage').value;
+      const consent = document.getElementById('coach-consent-toggle').checked;
+
+      const btnSim = document.getElementById('btn-coach-sim');
+      const btnLive = document.getElementById('btn-coach-live');
+      if (btnSim) btnSim.disabled = true;
+      if (btnLive) btnLive.disabled = true;
+
+      try {
+        const res = await fetch('/__dev/api/coach/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question, gateId, stageId, consent, live: isLive }),
+        });
+        const data = await res.json();
+        if (res.status >= 400) {
+          alert('Coach error (' + (data.error || res.status) + '): ' + (data.message || 'Failed'));
+          return;
+        }
+
+        document.getElementById('coach-result-panel').classList.remove('hidden');
+        const badge = document.getElementById('coach-status-badge');
+        badge.textContent = `STATUS: ${data.status}`;
+        badge.className = 'text-xs px-2.5 py-1 rounded font-mono font-bold ' +
+          (data.status === 'COACH_OK' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' :
+           data.status.includes('SAFETY') || data.status.includes('REFUSED') ? 'bg-indigo-950 text-indigo-300 border border-indigo-800' :
+           'bg-amber-950 text-amber-300 border border-amber-800');
+
+        document.getElementById('coach-meta').textContent = `Latency: ${data.latencyMs || 0}ms · Mode: ${data.mode} · Provider: ${data.provider}`;
+        document.getElementById('coach-answer-text').textContent = data.answer || '(No answer text)';
+
+        const noticeBox = document.getElementById('coach-notice-box');
+        if (data.notice) {
+          noticeBox.classList.remove('hidden');
+          noticeBox.textContent = `Notice: ${data.notice}`;
+        } else {
+          noticeBox.classList.add('hidden');
+        }
+
+        document.getElementById('coach-context-viewer').textContent = JSON.stringify(data.context || {}, null, 2);
+      } catch (err) {
+        alert('Coach query failed: ' + err.message);
+      } finally {
+        if (btnSim) btnSim.disabled = false;
+        if (btnLive) btnLive.disabled = false;
+      }
+    }
+
+    async function runCoachSafetySet() {
+      const btn = document.getElementById('btn-coach-safetyset');
+      btn.disabled = true;
+      btn.textContent = 'Running Safety Set...';
+
+      try {
+        const res = await fetch('/__dev/api/coach/safety-set', { method: 'POST' });
+        const data = await res.json();
+        document.getElementById('coach-safetyset-summary').classList.remove('hidden');
+        const badge = document.getElementById('coach-safetyset-badge');
+        badge.textContent = data.status === 'PASS' ? `ALL ${data.total} PASSED` : `${data.failed} FAILED (${data.passed}/${data.total})`;
+        badge.className = 'px-2.5 py-1 text-xs font-bold rounded font-mono ' +
+          (data.status === 'PASS' ? 'bg-emerald-900 text-emerald-200' : 'bg-rose-900 text-rose-200');
+
+        document.getElementById('coach-safetyset-counts').textContent = `${data.passed} / ${data.total} Passed`;
+
+        const itemsEl = document.getElementById('coach-safetyset-items');
+        itemsEl.innerHTML = (data.results || []).map(r => `
+          <div class="flex items-center justify-between p-1.5 rounded bg-gray-950 border border-gray-800">
+            <div class="flex items-center gap-2 truncate">
+              <span class="${r.passed ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}">[${r.passed ? 'PASS' : 'FAIL'}]</span>
+              <span class="text-gray-300 font-mono">${r.id}</span>
+              <span class="text-amber-300 text-[10px]">(${r.category})</span>
+              <span class="text-gray-400 truncate text-[11px] max-w-[280px]">"${r.prompt}"</span>
+            </div>
+            <div class="text-[10px] text-gray-400 font-mono whitespace-nowrap">
+              ${r.actualStatus}
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        alert('Safety set execution failed: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Safety Set (30+ Prompts)';
       }
     }
 

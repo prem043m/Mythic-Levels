@@ -12,6 +12,7 @@ import { handleSaveRoute } from './modules/save/routes.js'
 import { handleCommitmentRoute } from './modules/commitments/routes.js'
 import { handleSemanticRoute } from './modules/semantic/routes.js'
 import { handleCoachRoute } from './modules/coach/routes.js'
+import { handleSettingsRoute } from './modules/settings/routes.js'
 import { handleDevConsoleRoute, isDevConsoleEnabled } from './devconsole/routes.js'
 import { getDevDb } from './devconsole/devDb.js'
 import { send } from './http/envelope.js'
@@ -53,6 +54,8 @@ const API_INDEX = {
     { method: 'POST', path: '/api/auth/email', access: 'bearer', description: 'Set an account email.' },
     { method: 'GET', path: '/api/save', access: 'bearer', description: 'Get the account save.' },
     { method: 'PUT', path: '/api/save', access: 'bearer', description: 'Update the account save.' },
+    { method: 'GET', path: '/api/settings', access: 'bearer', description: 'Get user preferences and AI consent.' },
+    { method: 'PUT', path: '/api/settings', access: 'bearer', description: 'Update user preferences and AI consent.' },
     { method: 'POST', path: '/api/coach', access: 'verified-bearer', description: 'Ask the Coach a question.' },
     { method: 'GET', path: '/api/commitments', access: 'verified-bearer', description: 'Get the current commitment and history.' },
     { method: 'POST', path: '/api/commitments', access: 'verified-bearer', description: 'Accept a commitment.' },
@@ -240,6 +243,7 @@ export function createApp({
   semanticDailyUserCap = 20,
   commitmentClock = () => new Date(),
   commitmentRateLimits = DEFAULT_COMMITMENT_RATE_LIMITS,
+  coachProvider: injectedCoachProvider = null,
 } = {}) {
   if (process.env.NODE_ENV === 'production') assertEmailConfig()
   sessionTtlSeconds = resolveSessionTtlSeconds(sessionTtlSeconds)
@@ -416,13 +420,28 @@ export function createApp({
         send,
       })
       if (saveHandled !== false) return
+      const settingsHandled = await handleSettingsRoute({
+        req,
+        res,
+        route,
+        user,
+        db: activeDb,
+        clock: commitmentClock,
+        readJson,
+        send,
+      })
+      if (settingsHandled !== false) return
       const coachHandled = await handleCoachRoute({
         req,
         res,
         route,
         user,
+        db: activeDb,
+        clock: commitmentClock,
+        env: semanticLabEnv,
         readJson,
         send,
+        coachProvider: injectedCoachProvider,
       })
       if (coachHandled !== false) return
       return send(res, 404, { error: 'not-found' })

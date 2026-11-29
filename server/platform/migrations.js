@@ -14,6 +14,7 @@ export function runMigrations(db, { clock = () => new Date(), sessionTtlSeconds 
   const migrations = [
     { version: 1, name: '001_baseline', run: migrate001Baseline },
     { version: 2, name: '002_usage_counters', run: migrate002UsageCounters },
+    { version: 3, name: '003_settings', run: migrate003Settings },
   ]
 
   const appliedRows = db.prepare('select version from schema_migrations').all()
@@ -191,5 +192,16 @@ function migrate002UsageCounters(db) {
     );
     create index if not exists usage_counters_lookup
       on usage_counters(user_id, action, period);
+  `)
+}
+
+function migrate003Settings(db) {
+  db.exec(`
+    create table if not exists user_settings(
+      user_id integer primary key references users(id),
+      coach_ai_consent integer not null default 0 check(coach_ai_consent in (0, 1)),
+      semantic_consent integer not null default 0 check(semantic_consent in (0, 1)),
+      updated_at text not null
+    );
   `)
 }

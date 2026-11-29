@@ -3,6 +3,16 @@
  * Categorical table: thin (0.8), adequate (1.0), strong (1.2);
  * off-topic / copy-paste / injection -> needs-revision with no reward.
  * Fallback (missing/invalid semantic output) equals today's rewards exactly.
+ *
+ * NOTE ON SCHEMA FIELD NAMES:
+ * 1. ALG-13 Spec (§5.4 in BACKEND_ALGORITHMS_SPEC.md) defines:
+ *    { relevance, specificity, depth, application, confidence, onTopic, reasonCodes }
+ * 2. B7 Contract (semanticContract.js) defines:
+ *    { schemaVersion, action: { status, evidence }, requirements }
+ * 3. The Semantic Judge accepts both ALG-13 canonical dimensions:
+ *    - 'specificity' is normalized to / aliased with 'authenticity'
+ *    - 'application' is normalized to / aliased with 'depth'
+ *    - 'onTopic' is normalized boolean derived from category (false for off-topic/injection/copy-paste)
  */
 
 export const SEMANTIC_JUDGE_VERSION = 'alg13-v1'
@@ -34,6 +44,10 @@ const ALLOWED_KEYS = new Set([
   'relevance',
   'depth',
   'authenticity',
+  'specificity',
+  'application',
+  'confidence',
+  'onTopic',
   'reasonCodes',
 ])
 
@@ -82,10 +96,13 @@ export function validateJudgeOutput(raw) {
   if (raw.category !== undefined && (typeof raw.category !== 'string' || !CATEGORY_SET.has(raw.category))) {
     return { valid: false, error: 'INVALID_CATEGORY' }
   }
-  for (const field of ['relevance', 'depth', 'authenticity']) {
-    if (typeof raw[field] !== 'number' || !Number.isFinite(raw[field])) {
-      return { valid: false, error: 'INVALID_SCORE_FIELD' }
-    }
+  const depthVal = raw.depth !== undefined ? raw.depth : raw.application
+  const authenticityVal = raw.authenticity !== undefined ? raw.authenticity : raw.specificity
+
+  if (typeof raw.relevance !== 'number' || !Number.isFinite(raw.relevance)
+    || typeof depthVal !== 'number' || !Number.isFinite(depthVal)
+    || typeof authenticityVal !== 'number' || !Number.isFinite(authenticityVal)) {
+    return { valid: false, error: 'INVALID_SCORE_FIELD' }
   }
   if (!Array.isArray(raw.reasonCodes)) {
     return { valid: false, error: 'INVALID_REASON_CODES' }
@@ -97,10 +114,11 @@ export function validateJudgeOutput(raw) {
   }
 
   const relevance = clampUnit(raw.relevance)
-  const depth = clampUnit(raw.depth)
-  const authenticity = clampUnit(raw.authenticity)
+  const depth = clampUnit(depthVal)
+  const authenticity = clampUnit(authenticityVal)
   const reasonCodes = [...new Set(raw.reasonCodes)]
   const category = raw.category || inferCategory({ relevance, depth, authenticity, reasonCodes })
+  const onTopic = category !== 'off-topic' && category !== 'injection' && category !== 'copy-paste'
 
   return {
     valid: true,
@@ -110,6 +128,9 @@ export function validateJudgeOutput(raw) {
       relevance,
       depth,
       authenticity,
+      specificity: authenticity,
+      application: depth,
+      onTopic,
       reasonCodes,
     },
   }

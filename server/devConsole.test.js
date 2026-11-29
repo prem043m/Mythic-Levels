@@ -292,7 +292,7 @@ test('PROOF[P-DEV-09] explorer route count equals GET /api manifest count (with 
     const resPublic = await fetch(`${srv.base}/api`)
     assert.equal(resPublic.status, 200)
     const publicManifest = await resPublic.json()
-    assert.equal(publicManifest.endpoints.length, 23, 'Public manifest must contain exactly 23 endpoints')
+    assert.equal(publicManifest.endpoints.length, 25, 'Public manifest must contain exactly 25 endpoints')
 
     // 2. Dev console manifest used by Endpoint Explorer
     const resDev = await fetch(`${srv.base}/__dev/api/manifest`)
@@ -301,7 +301,7 @@ test('PROOF[P-DEV-09] explorer route count equals GET /api manifest count (with 
 
     // 3. Explorer route count equals manifest count
     assert.equal(devManifest.endpoints.length, publicManifest.endpoints.length, 'Explorer route count must match public manifest count')
-    assert.equal(devManifest.endpoints.length, 23)
+    assert.equal(devManifest.endpoints.length, 25)
 
     // Check that every single public endpoint is present in the explorer
     const devRoutes = new Set(devManifest.endpoints.map((e) => `${e.method} ${e.path}`))

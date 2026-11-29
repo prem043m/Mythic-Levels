@@ -17,7 +17,7 @@ Evidence from the latest test, stated carefully:
 
 1. **Error envelope:** `{ "error": { "code": "STABLE_CODE", "message": "authored, neutral text", "requestId": "..." } }`. Today some errors are a flat `{"error":"unauthorized"}`. Keep the old string readable during migration, then move all routes to the envelope.
 2. **Request id:** the server generates one per request, returns it in `X-Request-Id`, and logs it. The UI shows it only in Diagnostics.
-3. **Idempotency:** every command that changes progression takes an `Idempotency-Key` header. Same key and same body returns the stored result. Same key and a different body returns `409 IDEMPOTENCY_MISMATCH`.
+3. **Idempotency:** every command that changes progression takes an `Idempotency-Key` header. Same key and same body returns the stored result. Same key and a different body returns `409 IDEMPOTENCY_KEY_REUSE_PAYLOAD_MISMATCH` (the code the commitments module already uses).
 4. **Access levels:** `public`, `bearer`, `verified-bearer` as today. Progression commands are `verified-bearer`.
 5. **Rate limits:** per account and per route, with `429 RATE_LIMITED` and `Retry-After`. Semantic calls also have a per-account daily cap.
 6. **No player text in logs or in new tables.** Note: the existing save blob already contains reflections and drafts (`PUT /api/save` sends `state` with raw text). That is stored today. The "no text" rule applies to new evaluation rows, logs and the exception ring buffer.

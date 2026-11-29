@@ -28,3 +28,4 @@ server/data/
 .env.*
 !.env.example
 proof-report.md
+reports/

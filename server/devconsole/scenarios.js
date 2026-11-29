@@ -449,6 +449,84 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         baseUrl: scenarioBaseUrl,
         steps,
       })
+
+      // 5. Third player tests recover after missed deadline
+      const u3 = `scenario_comm3_${Date.now()}`
+      await executeStep({
+        name: 'Register player 3 for recover test',
+        method: 'POST',
+        path: '/api/auth/register',
+        body: { username: u3, password: p1, email: `${u3}@dev.local` },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+      const user3 = scenarioDb.prepare('select id from users where username=?').get(u3)
+      if (user3?.id) markVerified(scenarioDb, user3.id)
+
+      const rLog3 = await executeStep({
+        name: 'Login player 3',
+        method: 'POST',
+        path: '/api/auth/login',
+        body: { username: u3, password: p1 },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+      const token3 = rLog3.responseData?.token
+
+      await executeStep({
+        name: 'Initialize player 3 save',
+        method: 'PUT',
+        path: '/api/save',
+        headers: { authorization: `Bearer ${token3}` },
+        body: { baseRevision: 0, state: createInitialState({ name: u3 }) },
+        expectedStatus: 200,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+
+      const rAcc3 = await executeStep({
+        name: 'Player 3 accepts initial commitment',
+        method: 'POST',
+        path: '/api/commitments',
+        headers: {
+          authorization: `Bearer ${token3}`,
+          'idempotency-key': `idem-acc3-${Date.now()}`,
+        },
+        body: {
+          gateId: 'beast-01',
+          questId: 'beast-01-day-1',
+          durationHours: 24,
+          timeZone: 'UTC',
+        },
+        expectedStatus: 201,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
+      const comm3Id = rAcc3.responseData?.commitment?.id
+
+      // Reconcile commitment 3 to MISSED by placing accepted_at and deadline_at in the past
+      scenarioDb.prepare("update commitments set status='MISSED', accepted_at='2020-01-01T00:00:00.000Z', deadline_at='2020-01-02T00:00:00.000Z' where id=?").run(comm3Id)
+
+      await executeStep({
+        name: 'Player 3 recovers from missed commitment',
+        method: 'POST',
+        path: `/api/commitments/${comm3Id}/recover`,
+        headers: {
+          authorization: `Bearer ${token3}`,
+          'idempotency-key': `idem-rec-${Date.now()}`,
+        },
+        body: {
+          gateId: 'beast-01',
+          questId: 'beast-01-day-1',
+          durationHours: 24,
+          timeZone: 'UTC',
+        },
+        expectedStatus: 201,
+        baseUrl: scenarioBaseUrl,
+        steps,
+      })
     } else if (scenarioId === 'save-conflict') {
       const u = `scenario_save_${Date.now()}`
       const p = 'SavePass123!'

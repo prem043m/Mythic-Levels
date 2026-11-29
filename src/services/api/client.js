@@ -179,6 +179,11 @@ export const api = {
   },
 }
 
+export const settingsApi = {
+  getSettings: () => request('GET', '/settings'),
+  updateSettings: (payload) => request('PUT', '/settings', payload),
+}
+
 export const ERROR_TEXT = {
   offline: 'Backend not reachable. Start it with "npm run server".',
   unauthorized: 'Your session expired. Please sign in again.',
