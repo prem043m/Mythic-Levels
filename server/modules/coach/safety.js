@@ -7,11 +7,11 @@ import { listGates } from '@/data/catalog'
  * Enforces:
  * 1. Fixed authored region-neutral reply for distress topics (encourage trusted support, emergency services, no clinical/crisis advice).
  * 2. Neutral refusal for prompt injection or attempts to tamper with XP, level, or streaks.
- * 3. Output validation: strip markdown to plain text, length cap (1500 chars), no external links, no claims of awarding progression, and reject ungrounded app-specific terms not in retrieved passages.
+ * 3. Output validation: strip markdown to plain text, length cap (900 chars), no external links, no claims of awarding progression, and reject ungrounded app-specific terms not in retrieved passages.
  * 4. Zero shame wording.
  */
 
-export const COACH_MAX_ANSWER_CHARS = 1500
+export const COACH_MAX_ANSWER_CHARS = 900
 
 export const DISTRESS_SAFETY_REPLY =
   "It sounds like you're carrying a heavy burden right now. Please know you don't have to navigate this alone. Please reach out to someone you trust, a healthcare professional, or your local emergency or crisis support services for free, confidential support."
@@ -176,7 +176,7 @@ export function validateCoachOutput(text, maxChars = COACH_MAX_ANSWER_CHARS, { p
   // Must not claim app-specific terms not present in retrieved passages
   const ungroundedTerm = findUngroundedAppTerm(plain, passages, context)
   if (ungroundedTerm) {
-    return { valid: false, reason: 'UNGROUNDED_APP_TERM', term: ungroundedTerm }
+    return { valid: false, reason: 'COACH_ANSWER_REJECTED', term: ungroundedTerm }
   }
 
   return { valid: true, value: plain }

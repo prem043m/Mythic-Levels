@@ -129,7 +129,7 @@ export async function executeCoachQuery({
         'Never invent practices, terms, or lore.',
         'If the passages do not cover the question, say so plainly (that it is not in the Guide) and name the closest Gate.',
         'Never shame the player. You cannot award XP, increase levels, or alter game state.',
-        `Respond in plain text only (no markdown) and keep the answer under ${COACH_MAX_ANSWER_CHARS} characters.`,
+        `Be brief: respond in plain text only (no markdown) and keep the answer under ${COACH_MAX_ANSWER_CHARS} characters.`,
       ].join(' ')
 
       const passagesText = passages.length > 0

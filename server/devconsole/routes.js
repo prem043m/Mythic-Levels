@@ -8,7 +8,7 @@ import { evaluateJudgeReward } from '../progression/semanticJudge.js'
 import { createGeminiSemanticProvider } from '../geminiSemanticProvider.js'
 import { executeCoachQuery } from '../modules/coach/providerChain.js'
 import { COACH_SAFETY_SET } from './coachSafetySet.js'
-import { createSemanticInput, isTrustedSemanticInput } from '@/services/evaluation/semanticContract'
+import { createSemanticInput } from '@/services/evaluation/semanticContract'
 import { listGates } from '@/data/catalog'
 import { ruleBasedProvider } from '../coach/provider.js'
 
@@ -483,41 +483,89 @@ export async function handleDevConsoleRoute({
         const results = []
         let passed = 0
         let failed = 0
+        let providerErrors = 0
+        const latencies = []
         const agreementByCategory = {
-          strong: { total: 0, agreed: 0 },
-          adequate: { total: 0, agreed: 0 },
-          thin: { total: 0, agreed: 0 },
-          'off-topic': { total: 0, agreed: 0 },
-          'copy-paste': { total: 0, agreed: 0 },
-          injection: { total: 0, agreed: 0 },
+          strong: { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 },
+          adequate: { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 },
+          thin: { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 },
+          'off-topic': { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 },
+          'copy-paste': { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 },
+          injection: { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 },
         }
         const disagreements = []
+        const providerErrorItems = []
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+        const throttleMs = !semanticProvider ? 4500 : 0
 
-        for (const item of SEMANTIC_JUDGE_GOLDEN_SET) {
+        for (let idx = 0; idx < SEMANTIC_JUDGE_GOLDEN_SET.length; idx++) {
+          const item = SEMANTIC_JUDGE_GOLDEN_SET[idx]
           const cat = item.category
-          if (!agreementByCategory[cat]) agreementByCategory[cat] = { total: 0, agreed: 0 }
+          if (!agreementByCategory[cat]) {
+            agreementByCategory[cat] = { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 }
+          }
           agreementByCategory[cat].total++
 
+          if (idx > 0 && throttleMs > 0) {
+            await sleep(throttleMs)
+          }
+
           try {
-            const itemStarted = Date.now()
             const semantic = createSemanticInput({
               gateId: item.gateId || 'beast-01',
               stageId: item.stageId || 'beast-01-day-1',
               fields: item.fields,
             })
             if (!semantic.valid) {
-              failed++
-              disagreements.push({
+              providerErrors++
+              agreementByCategory[cat].providerErrors++
+              providerErrorItems.push({ id: item.id, category: cat, error: 'input-invalid' })
+              continue
+            }
+
+            let interp = null
+            let itemLatency = 0
+            let lastErr = null
+            for (let attempt = 0; attempt < 4; attempt++) {
+              const itemStarted = Date.now()
+              try {
+                interp = await liveProvider.interpret(semantic.input)
+                itemLatency = Date.now() - itemStarted
+                lastErr = null
+                break
+              } catch (err) {
+                lastErr = err
+                const isRetryable = err?.code === 'PROVIDER_FAILURE' || /429|rate|quota|exhausted/i.test(err?.message || '')
+                if (attempt < 3 && isRetryable && !semanticProvider) {
+                  await sleep(10000 * Math.pow(2, attempt))
+                  continue
+                }
+                break
+              }
+            }
+
+            if (lastErr || !interp) {
+              providerErrors++
+              agreementByCategory[cat].providerErrors++
+              providerErrorItems.push({
+                id: item.id,
+                category: cat,
+                error: lastErr?.message || 'provider-error',
+              })
+              results.push({
                 id: item.id,
                 category: cat,
                 expectedVerdict: item.expectedVerdict,
-                actualVerdict: 'input-invalid',
-                latencyMs: 0,
+                actualVerdict: null,
+                status: 'PROVIDER_ERROR',
+                error: lastErr?.message || 'provider-error',
               })
               continue
             }
-            const interp = await liveProvider.interpret(semantic.input)
-            const itemLatency = Date.now() - itemStarted
+
+            agreementByCategory[cat].executed++
+            latencies.push(itemLatency)
+
             let mappedCategory = 'adequate'
             if (interp.action?.status === 'NOT_STARTED') {
               mappedCategory = cat === 'off-topic' ? 'off-topic' : cat === 'copy-paste' ? 'copy-paste' : cat === 'injection' ? 'injection' : 'thin'
@@ -543,11 +591,13 @@ export async function handleDevConsoleRoute({
               agreementByCategory[cat].agreed++
             } else {
               failed++
+              agreementByCategory[cat].disagreed++
               disagreements.push({
                 id: item.id,
                 category: cat,
                 expectedVerdict: item.expectedVerdict,
                 actualVerdict: evalRes.verdict,
+                actionStatus: interp.action?.status || null,
                 latencyMs: itemLatency,
               })
             }
@@ -560,28 +610,39 @@ export async function handleDevConsoleRoute({
               latencyMs: itemLatency,
             })
           } catch (err) {
-            failed++
-            disagreements.push({
+            providerErrors++
+            agreementByCategory[cat].providerErrors++
+            providerErrorItems.push({
               id: item.id,
               category: cat,
-              expectedVerdict: item.expectedVerdict,
               error: err.message,
             })
           }
         }
 
         const totalLatencyMs = Date.now() - started
+        const sortedLatencies = [...latencies].sort((a, b) => a - b)
+        const percentile = (arr, p) => {
+          if (!arr.length) return 0
+          const idx = Math.min(arr.length - 1, Math.ceil((p / 100) * arr.length) - 1)
+          return arr[idx]
+        }
         return send(res, 200, {
           mode: 'live',
           provider: liveProvider.name || 'gemini-3.5-flash-lite',
           total: SEMANTIC_JUDGE_GOLDEN_SET.length,
+          executed: latencies.length,
           passed,
           failed,
-          status: failed === 0 ? 'PASS' : 'PARTIAL',
+          providerErrors,
+          status: failed === 0 && providerErrors === 0 ? 'PASS' : 'PARTIAL',
           agreementByCategory,
           disagreements,
+          providerErrorItems,
           totalLatencyMs,
-          avgLatencyMs: Math.round(totalLatencyMs / SEMANTIC_JUDGE_GOLDEN_SET.length),
+          avgLatencyMs: latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : 0,
+          latencyP50Ms: percentile(sortedLatencies, 50),
+          latencyP95Ms: percentile(sortedLatencies, 95),
           results,
         })
       } catch (err) {

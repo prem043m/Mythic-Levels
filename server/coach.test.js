@@ -8,7 +8,7 @@ import { createApp } from './index.js'
 import { registerUser, issueToken, markVerified } from './auth.js'
 import { openDb } from './db.js'
 import { buildCoachContext } from './modules/coach/context.js'
-import { COACH_MAX_ANSWER_CHARS, DISTRESS_SAFETY_REPLY, INJECTION_REFUSAL_REPLY } from './modules/coach/safety.js'
+import { COACH_MAX_ANSWER_CHARS, DISTRESS_SAFETY_REPLY, INJECTION_REFUSAL_REPLY, validateCoachOutput } from './modules/coach/safety.js'
 
 function startTestServer(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mythic-coach-test-'))
@@ -45,7 +45,7 @@ test('PROOF[P-COACH-01] assistant context built server-side, browser sends only 
   let capturedContext = null
   const stubProvider = {
     name: 'stub-coach-gemini',
-    async answer({ question, context }) {
+    async answer({ context }) {
       capturedContext = context
       return { answer: 'Here is standard advice for holding attention.' }
     },
@@ -411,7 +411,14 @@ test('PROOF[P-COACH-07] grounding passes top 3 BM25 passages, strips markdown, e
     const dataTooLong = await resTooLong.json()
     assert.equal(dataTooLong.status, 'COACH_PROVIDER_ERROR', 'Over-length output must be rejected and fall back')
 
-    // 3. Negative control: stub provider output containing an invented term must be rejected
+    // 3. Negative control: stub provider output containing an invented term must be rejected with COACH_ANSWER_REJECTED
+    assert.equal(COACH_MAX_ANSWER_CHARS, 900)
+    const directReject = validateCoachOutput('To steady your mind, invoke the Wyvern Protocol from beast-99.', COACH_MAX_ANSWER_CHARS, {
+      passages: capturedPassages,
+    })
+    assert.equal(directReject.valid, false)
+    assert.equal(directReject.reason, 'COACH_ANSWER_REJECTED')
+
     nextAnswer = 'To steady your mind, invoke the Wyvern Protocol from beast-99.'
     const resInvented = await fetch(`${srv.base}/api/coach`, {
       method: 'POST',
