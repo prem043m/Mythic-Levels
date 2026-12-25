@@ -537,4 +537,18 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
     docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
     status: 'active',
   },
+  {
+    id: 'P-PROG-11',
+    title: 'PUT /api/save keeps client-owned dailyPlans and reflections while ignoring server-owned fields, and approvals.json matches AGENT_MASTER_PROMPT',
+    area: 'progression',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
+    status: 'active',
+  },
+  {
+    id: 'P-PROG-12',
+    title: 'Judge v2 (alg13-judge-v1) is the only judge on stage-submissions, off-topic returns needs-revision with 0 reward, and closed gates return keywords',
+    area: 'progression',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
+    status: 'active',
+  },
 ])

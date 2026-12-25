@@ -12,6 +12,7 @@ import {
 } from '@/proof/exceptions'
 import { ROUTES } from '@/config/routes'
 import { api, getAuth } from '@/services/api/client'
+import { useGameStore } from '@/store/useGameStore'
 import ExceptionNotice from '@/components/ExceptionNotice'
 
 const STATUS_BADGE = {
@@ -50,8 +51,12 @@ export default function Diagnostics() {
   const [semanticNote, setSemanticNote] = useState(null)
   const [semanticStatus, setSemanticStatus] = useState(null)
   const [testingSemantic, setTestingSemantic] = useState(false)
+  const { semanticGates, refreshServerProgression, auth } = useGameStore()
 
   useEffect(() => subscribeExceptions((next) => setExceptions([...next])), [])
+  useEffect(() => {
+    if (auth?.token) refreshServerProgression()
+  }, [auth?.token, refreshServerProgression])
 
   const checkSemanticStatus = async () => {
     const r = await api.semanticStatus()
@@ -161,6 +166,22 @@ export default function Diagnostics() {
           ) : (
             <ExceptionNotice code={semanticStatus.error || EXCEPTION_CODES.SEMANTIC_PROVIDER_ERROR} message="Could not read semantic status." />
           )}
+        </Panel>
+      )}
+
+      {auth?.token && semanticGates?.length > 0 && (
+        <Panel>
+          <H>Why isn't semantic running?</H>
+          <ul className="space-y-1.5 text-xs font-mono">
+            {semanticGates.map((g) => (
+              <li key={g.id} className="flex items-center justify-between gap-2 border-b border-white/10 pb-1">
+                <span className={g.ok ? 'text-cosmic' : 'text-ember'}>
+                  <span aria-hidden="true">{g.ok ? '✓' : '✗'} </span>{g.label}
+                </span>
+                <span className="text-muted">{g.reasonCode}</span>
+              </li>
+            ))}
+          </ul>
         </Panel>
       )}
 

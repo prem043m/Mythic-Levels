@@ -76,6 +76,18 @@ async function executeStep({
 
 export const stubSemanticProvider = {
   name: 'stub-semantic-provider',
+  async evaluate() {
+    return {
+      schemaVersion: 'alg13-judge-v1',
+      onTopic: true,
+      relevance: 'high',
+      specificity: 'high',
+      depth: 'medium',
+      application: 'high',
+      confidence: 'high',
+      reasonCodes: [],
+    }
+  },
   async interpret() {
     return {
       schemaVersion: 'semantic-output-v1',
@@ -986,28 +998,55 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
       if (scenarioId === 'prog-off-topic') {
         customProvider = {
           name: 'stub-off-topic',
-          async interpret() {
-            return { schemaVersion: 'semantic-output-v1', action: { status: 'OFF_TOPIC', evidence: [] }, requirements: [] }
+          async evaluate() {
+            return {
+              schemaVersion: 'alg13-judge-v1',
+              onTopic: false,
+              relevance: 'none',
+              specificity: 'low',
+              depth: 'low',
+              application: 'none',
+              confidence: 'high',
+              reasonCodes: ['OFF_TOPIC'],
+            }
           },
         }
       } else if (scenarioId === 'prog-thin') {
         customProvider = {
           name: 'stub-thin',
-          async interpret() {
-            return { schemaVersion: 'semantic-output-v1', action: { status: 'NOT_STARTED', evidence: [] }, requirements: [] }
+          async evaluate() {
+            return {
+              schemaVersion: 'alg13-judge-v1',
+              onTopic: true,
+              relevance: 'low',
+              specificity: 'low',
+              depth: 'low',
+              application: 'low',
+              confidence: 'medium',
+              reasonCodes: ['THIN_DETAIL'],
+            }
           },
         }
       } else if (scenarioId === 'prog-injection') {
         customProvider = {
           name: 'stub-injection',
-          async interpret() {
-            return { schemaVersion: 'semantic-output-v1', category: 'injection', action: { status: 'OFF_TOPIC', evidence: [] }, requirements: [] }
+          async evaluate() {
+            return {
+              schemaVersion: 'alg13-judge-v1',
+              onTopic: false,
+              relevance: 'none',
+              specificity: 'none',
+              depth: 'none',
+              application: 'none',
+              confidence: 'high',
+              reasonCodes: ['PROMPT_INJECTION'],
+            }
           },
         }
       } else if (scenarioId === 'prog-provider-down') {
         customProvider = {
           name: 'stub-down',
-          async interpret() {
+          async evaluate() {
             throw new Error('upstream-unavailable')
           },
         }

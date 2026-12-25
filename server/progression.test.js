@@ -301,3 +301,239 @@ test('PROOF[P-PROG-05] progression console scenarios pass (on-topic, off-topic s
     assert.equal(res.status, 'PASS', `Scenario ${id} must PASS (details: ${JSON.stringify(res.steps)})`)
   }
 })
+
+test('PROOF[P-PROG-11] PUT /api/save keeps client-owned dailyPlans and reflections while ignoring server-owned fields, and config/approvals.json matches AGENT_MASTER_PROMPT section 3', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const { areSemanticDecisionsApproved } = await import('./modules/progression/service.js')
+  const __dirname = path.dirname(fileURLToPath(import.meta.url))
+  const approvalsPath = path.join(__dirname, '..', 'config', 'approvals.json')
+  const promptPath = path.join(__dirname, '..', 'docs', 'AGENT_MASTER_PROMPT.md')
+
+  const approvals = JSON.parse(fs.readFileSync(approvalsPath, 'utf8'))
+  const promptText = fs.readFileSync(promptPath, 'utf8')
+  for (const code of ['D-14', 'D-17', 'D-18', 'D-19']) {
+    const lineMatch = promptText.split(/\r?\n/).find((line) => line.startsWith(code))
+    assert.ok(lineMatch, `AGENT_MASTER_PROMPT section 3 must contain ${code}`)
+    const docApproved = /\bAPPROVED\b/.test(lineMatch) && !/\bNOT APPROVED\b/.test(lineMatch)
+    assert.equal(
+      Boolean(approvals[code]),
+      docApproved,
+      `config/approvals.json[${code}] (${approvals[code]}) must match docs/AGENT_MASTER_PROMPT.md (${lineMatch})`,
+    )
+  }
+  assert.equal(
+    areSemanticDecisionsApproved(),
+    Boolean(approvals['D-14'] && approvals['D-17'] && approvals['D-18'] && approvals['D-19']),
+  )
+
+  const srv = await startTestServer({
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'ownership_user', 'StrongPassword123!', 'own@dev.local')
+    markVerified(srv.db, reg.userId)
+    const token = issueToken(srv.db, reg.userId, 86400)
+
+    const baseSave = await fetch(`${srv.base}/api/save`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    assert.equal(baseSave.status, 200)
+    const baseData = await baseSave.json()
+    const seedSave = baseData.state || createInitialState({ name: 'Seeker' })
+
+    const clientPlans = {
+      '2026-12-25': {
+        dateKey: '2026-12-25',
+        morning: { title: 'Morning walk', minutes: 10 },
+      },
+    }
+    const clientReflection = {
+      id: 'r1',
+      text: 'Noticed calmer breathing',
+      at: '2026-12-25T10:00:00.000Z',
+      dateKey: '2026-12-25',
+    }
+    const putRes = await fetch(`${srv.base}/api/save`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        baseRevision: baseData.revision || 0,
+        state: {
+          ...seedSave,
+          player: { ...seedSave.player, xp: 99999, cp: 888, ap: 777 },
+          progress: {
+            ...seedSave.progress,
+            dailyPlans: clientPlans,
+            reflections: [clientReflection],
+            gates: {
+              ...seedSave.progress.gates,
+              'beast-01': { ...seedSave.progress.gates['beast-01'], unlocked: true, completedAt: '2026-01-01T00:00:00Z' },
+            },
+          },
+          settings: { ...seedSave.settings, sound: false },
+        },
+      }),
+    })
+    assert.equal(putRes.status, 200)
+
+    const afterSave = await fetch(`${srv.base}/api/save`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    const afterData = await afterSave.json()
+    assert.deepEqual(afterData.state.progress.dailyPlans, clientPlans, 'client-owned dailyPlans must persist')
+    assert.deepEqual(afterData.state.progress.reflections, [clientReflection], 'client-owned reflections must persist')
+    // Negative control: server-owned XP and gates must NOT be overwritten by PUT /api/save
+    assert.notEqual(afterData.state.player?.xp, 99999, 'server-owned player.xp must be ignored in PUT /api/save')
+    assert.notEqual(afterData.state.progress?.gates?.['beast-01']?.completedAt, '2026-01-01T00:00:00Z')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-PROG-12] Judge v2 (alg13-judge-v1) is the only judge on stage-submissions, off-topic returns needs-revision with 0 reward, and every closed gate returns keywords with exact semanticStatus', async () => {
+  let evaluateCalls = 0
+  let interpretCalls = 0
+  const judgeV2OnlyStub = {
+    name: 'judge-v2-only-stub',
+    async evaluate() {
+      evaluateCalls += 1
+      return {
+        schemaVersion: 'alg13-judge-v1',
+        onTopic: false,
+        relevance: 'none',
+        specificity: 'low',
+        depth: 'low',
+        application: 'none',
+        confidence: 'high',
+        reasonCodes: ['OFF_TOPIC'],
+      }
+    },
+    async interpret() {
+      interpretCalls += 1
+      throw new Error('Legacy interpret() must NOT be called by stage-submissions')
+    },
+  }
+
+  const validSubmission = {
+    gateId: 'beast-01',
+    questId: 'beast-01-day-1',
+    submission: {
+      situation: 'At my desk during the morning session with notifications silenced.',
+      action: 'I placed my phone in another room and held focus on the task for 25 minutes.',
+      reflection: 'Removing visual cues stopped the urge to switch tabs and kept my attention steady.',
+    },
+    durationMinutes: 25,
+  }
+
+  // 1. All gates open + off-topic Judge v2 response -> 422 needs-revision, 0 reward, checkedBy: 'semantic'
+  const srvOpen = await startTestServer({
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '1', GEMINI_API_KEY: 'test-key' },
+    progressionApprovalOverride: true,
+    semanticProvider: judgeV2OnlyStub,
+  })
+  try {
+    const reg = registerUser(srvOpen.db, 'jv2_user', 'StrongPassword123!', 'jv2@dev.local')
+    markVerified(srvOpen.db, reg.userId)
+    const token = issueToken(srvOpen.db, reg.userId, 86400)
+    await fetch(`${srvOpen.base}/api/settings`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ semanticConsent: true }),
+    })
+
+    const resOff = await fetch(`${srvOpen.base}/api/progression/stage-submissions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'jv2-offtopic-1',
+      },
+      body: JSON.stringify(validSubmission),
+    })
+    assert.equal(resOff.status, 422)
+    const offBody = await resOff.json()
+    assert.equal(offBody.error, 'needs-revision')
+    assert.equal(offBody.checkedBy, 'semantic')
+    assert.equal(offBody.semanticStatus, 'SEMANTIC_SCORED')
+    assert.equal(offBody.alg13Category, 'off-topic')
+    assert.deepEqual(offBody.rewards, { xp: 0, cp: 0, ap: 0 })
+    assert.equal(evaluateCalls, 1, 'Judge v2 evaluate() must be called')
+    assert.equal(interpretCalls, 0, 'Legacy Judge v1 interpret() must never be called')
+  } finally {
+    await srvOpen.close()
+  }
+
+  // 2. Negative controls: each closed gate falls back to keywords with the right semanticStatus
+  const closedGateCases = [
+    {
+      name: 'SEMANTIC_REWARDS off',
+      env: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+      approvalOverride: true,
+      consent: true,
+      provider: judgeV2OnlyStub,
+      expectedStatus: 'SEMANTIC_OFF',
+    },
+    {
+      name: 'approvals pending',
+      env: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '1' },
+      approvalOverride: false,
+      consent: true,
+      provider: judgeV2OnlyStub,
+      expectedStatus: 'SEMANTIC_APPROVAL_PENDING',
+    },
+    {
+      name: 'consent off',
+      env: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '1' },
+      approvalOverride: true,
+      consent: false,
+      provider: judgeV2OnlyStub,
+      expectedStatus: 'SEMANTIC_CONSENT_OFF',
+    },
+    {
+      name: 'key not configured',
+      env: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '1', GEMINI_API_KEY: '' },
+      approvalOverride: true,
+      consent: true,
+      provider: null,
+      expectedStatus: 'SEMANTIC_NOT_CONFIGURED',
+    },
+  ]
+
+  for (const tc of closedGateCases) {
+    const srvClosed = await startTestServer({
+      semanticLabEnv: tc.env,
+      progressionApprovalOverride: tc.approvalOverride,
+      semanticProvider: tc.provider,
+    })
+    try {
+      const reg = registerUser(srvClosed.db, `closed_${tc.expectedStatus}`, 'StrongPassword123!', `${tc.expectedStatus}@dev.local`)
+      markVerified(srvClosed.db, reg.userId)
+      const token = issueToken(srvClosed.db, reg.userId, 86400)
+      if (tc.consent) {
+        await fetch(`${srvClosed.base}/api/settings`, {
+          method: 'PUT',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ semanticConsent: true }),
+        })
+      }
+      const res = await fetch(`${srvClosed.base}/api/progression/stage-submissions`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'idempotency-key': `closed-${tc.expectedStatus}`,
+        },
+        body: JSON.stringify(validSubmission),
+      })
+      assert.equal(res.status, 200, `${tc.name} should return 200 keyword result`)
+      const data = await res.json()
+      assert.equal(data.checkedBy, 'keywords', `${tc.name} must report checkedBy: 'keywords'`)
+      assert.equal(data.semanticStatus, tc.expectedStatus, `${tc.name} semanticStatus mismatch`)
+      assert.ok(data.rewards.xp > 0, `${tc.name} should award baseline keyword XP`)
+    } finally {
+      await srvClosed.close()
+    }
+  }
+})

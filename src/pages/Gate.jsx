@@ -31,6 +31,17 @@ const ERR = {
   unauthorized: 'Please sign in again to submit this stage.',
   'server-error': 'The server could not complete this submission. Your draft is saved — please try again.',
 }
+const SEMANTIC_CHECK_COPY = {
+  SEMANTIC_SCORED: 'Checked by semantic review.',
+  SEMANTIC_OFF: 'Checked by keywords and structure: semantic review is off.',
+  SEMANTIC_APPROVAL_PENDING: 'Checked by keywords and structure: semantic review is off.',
+  SEMANTIC_CONSENT_OFF: 'Checked by keywords and structure: semantic review is turned off in Settings.',
+  SEMANTIC_NOT_CONFIGURED: 'Checked by keywords and structure: semantic review is not configured.',
+  SEMANTIC_PROVIDER_UNAVAILABLE: 'Checked by keywords and structure: semantic review was unavailable.',
+}
+
+const OFF_TOPIC_JUDGE_COPY = "This didn't seem to address this stage's task yet. Re-read the prompt above, describe what you did for it, and try again."
+
 const DIM = [['practice', 'Practice'], ['consistency', 'Consistency'], ['reflection', 'Reflection'], ['application', 'Application'], ['finalTrial', 'Final ritual']]
 const BADGE = { sealed: ['Sealed as self-reported · rewards held back', 'text-muted'], accepted: ['Evidence accepted', 'text-cosmic'], 'needs-revision': ['Needs revision', 'text-ember'], none: ['No reflection', 'text-muted'] }
 
@@ -66,6 +77,7 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
   const [attempts, setAttempts] = useState(draft?.attempts || 0)
   const [text, setText] = useState('')
   const [err, setErr] = useState(null)
+  const [checkLine, setCheckLine] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [attemptKey, setAttemptKey] = useState(() => `stage:${day.id}:${crypto.randomUUID()}`)
   const [advisory, setAdvisory] = useState({ status: 'idle' })
@@ -81,6 +93,10 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
       setSubmitting(true)
       try {
         const res = await submitStageViaServer(gate.id, day.id, fields, day.durationMinutes, attemptKey)
+        const line = res.checkedBy === 'semantic'
+          ? SEMANTIC_CHECK_COPY.SEMANTIC_SCORED
+          : (SEMANTIC_CHECK_COPY[res.semanticStatus] || SEMANTIC_CHECK_COPY.SEMANTIC_OFF)
+        setCheckLine(line)
         if (res.ok) {
           setOpen(false)
           setVerdict(null)
@@ -88,8 +104,13 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
           return
         }
         if (res.error === 'needs-revision' || res.error === 'not-accepted') {
-          if (res.evaluation) setVerdict(res.evaluation)
-          else setErr(ERR['needs-revision'])
+          if (res.alg13Category === 'off-topic') {
+            setErr(OFF_TOPIC_JUDGE_COPY)
+          } else if (res.evaluation) {
+            setVerdict(res.evaluation)
+          } else {
+            setErr(ERR['needs-revision'])
+          }
           setAttempts((n) => n + 1)
           return
         }
@@ -141,6 +162,7 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
           <span className="text-xs text-muted shrink-0 capitalize">{day.phase === 'trial' ? 'integration' : day.phase}</span>
         </div>
         {done && badge && <p className={`text-xs mt-1 ${badge[1]}`}>{badge[0]}{ev.quality != null ? ` · quality ${ev.quality}` : ''}{ev.verification ? ' · self-reported' : ''}</p>}
+        {checkLine && <p className="text-xs text-muted mt-1" role="status">{checkLine}</p>}
         <AdvisoryFeedback state={advisory} />
         {done && (
           <details className="mt-2 text-sm">

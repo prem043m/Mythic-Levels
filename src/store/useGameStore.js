@@ -188,6 +188,7 @@ export const useGameStore = create((set, get) => {
   saveSyncPending: false,
   serverProgression: false,
   serverHasSave: false,
+  semanticGates: [],
   commitmentOverview: null,
   commitmentQueue: [],
   commitmentSyncStatus: 'idle',
@@ -223,6 +224,13 @@ export const useGameStore = create((set, get) => {
   hydrateServerProgression(serverState) {
     const { game } = get()
     if (!game || !serverState) return
+    const nextProgress = serverState.progress
+      ? {
+        ...serverState.progress,
+        dailyPlans: game.progress?.dailyPlans || {},
+        reflections: game.progress?.reflections || [],
+      }
+      : game.progress
     const next = dedupe({
       ...game,
       player: {
@@ -231,7 +239,7 @@ export const useGameStore = create((set, get) => {
         name: game.player?.name,
         avatar: game.player?.avatar,
       },
-      progress: serverState.progress || game.progress,
+      progress: nextProgress,
     })
     const saved = storage.save(next)
     localSaveVersion += 1
@@ -243,7 +251,11 @@ export const useGameStore = create((set, get) => {
       const res = await api.getProgressionToday()
       if (!res?.ok) return res
       const enabled = Boolean(res.serverProgression)
-      set({ serverProgression: enabled, serverHasSave: Boolean(res.hasSave) })
+      set({
+        serverProgression: enabled,
+        serverHasSave: Boolean(res.hasSave),
+        semanticGates: Array.isArray(res.semanticGates) ? res.semanticGates : [],
+      })
       if (enabled && res.state) {
         get().hydrateServerProgression(res.state)
       }
@@ -264,6 +276,9 @@ export const useGameStore = create((set, get) => {
           error: res?.error || 'server-error',
           decision: res?.decision || null,
           evaluation: res?.evaluation || null,
+          alg13Category: res?.alg13Category || null,
+          checkedBy: res?.checkedBy || 'keywords',
+          semanticStatus: res?.semanticStatus || 'SEMANTIC_OFF',
           rewards: { xp: 0, cp: 0, ap: 0 },
         }
       }
@@ -280,7 +295,8 @@ export const useGameStore = create((set, get) => {
         titles: res.newTitles || [],
         gateId,
         questId,
-        semanticStatus: res.semanticStatus,
+        checkedBy: res.checkedBy || 'keywords',
+        semanticStatus: res.semanticStatus || 'SEMANTIC_OFF',
         state: get().game,
       }
       set({

@@ -13,6 +13,7 @@ import { listGates, getGateById } from '@/data/catalog'
 import { ruleBasedProvider } from '../coach/provider.js'
 import { detectDeterministicCopyPaste, evaluateJudgeV2Result, wilson95 } from '../progression/semanticJudgeV2.js'
 import { createGeminiJudgeV2 } from '../geminiSemanticJudgeV2.js'
+import { getSemanticGatesStatus } from '../modules/progression/service.js'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -81,6 +82,7 @@ export async function handleDevConsoleRoute({
       geminiConfigured,
       geminiModel,
       emailTransport: env.MAIL_TRANSPORT || 'console-log / simulated',
+      semanticGates: getSemanticGatesStatus({ db, env }),
     })
   }
 
@@ -744,7 +746,11 @@ export async function handleDevConsoleRoute({
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'))
       if (!Array.isArray(raw)) throw new Error('Expected JSON array')
       const validLabels = new Set(['strong', 'adequate', 'thin', 'off-topic', 'copy-paste', 'injection'])
-      items = raw.filter((it) => it && typeof it.gateId === 'string' && typeof it.stageId === 'string' && typeof it.text === 'string' && validLabels.has(it.label))
+      items = raw.filter((it) => it
+        && typeof it.gateId === 'string'
+        && typeof it.stageId === 'string'
+        && (typeof it.text === 'string' || (it.fields && typeof it.fields === 'object' && !Array.isArray(it.fields)))
+        && validLabels.has(it.label))
     } catch (err) {
       return send(res, 400, {
         error: 'OWNER_EXAMPLES_INVALID',
@@ -773,7 +779,15 @@ export async function handleDevConsoleRoute({
 
       const gate = getGateById(it.gateId)
       const stage = gate?.days?.find((d) => d.id === it.stageId) || gate?.days?.[0]
-      const fields = { reflection: it.text }
+      let fields
+      if (it.fields && typeof it.fields === 'object') {
+        fields = {}
+        for (const [k, v] of Object.entries(it.fields)) {
+          if (typeof v === 'string' && v.trim()) fields[k] = v.trim()
+        }
+      } else {
+        fields = { reflection: it.text }
+      }
       const cp = detectDeterministicCopyPaste({ fields, gate, stage })
 
       let evalOut

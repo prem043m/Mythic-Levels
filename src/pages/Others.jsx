@@ -7,9 +7,8 @@ import { Panel, H, Btn, Bar } from '@/components/ui'
 import { GateEmblem } from '@/components/ProgressionIdentity'
 
 export function Journal() {
-  const { game, addReflection, removeReflection, serverProgression } = useGameStore()
+  const { game, addReflection, removeReflection } = useGameStore()
   const [t, setT] = useState('')
-  const [blockMsg, setBlockMsg] = useState(null)
   const list = game.progress.reflections
   return (
     <div className="space-y-4">
@@ -20,17 +19,12 @@ export function Journal() {
           className="mt-2"
           disabled={t.trim().length < 12}
           onClick={() => {
-            if (serverProgression) {
-              setBlockMsg("This isn't available yet while server progress is on")
-              return
-            }
             addReflection(t, game.player.currentArcana + '-' + String(game.player.currentGate).padStart(2, '0'))
             setT('')
           }}
         >
           Save
         </Btn>
-        {blockMsg && <p role="alert" className="text-sm text-ember mt-2">{blockMsg}</p>}
       </Panel>
       {list.length === 0 && <p className="text-muted">No reflections yet. Quest reflections you write appear in each Gate’s record.</p>}
       {list.map((r) => (
@@ -41,10 +35,6 @@ export function Journal() {
             variant="ghost"
             className="mt-2 text-sm"
             onClick={() => {
-              if (serverProgression) {
-                setBlockMsg("This isn't available yet while server progress is on")
-                return
-              }
               if (confirm('Delete this reflection?')) removeReflection(r.id)
             }}
           >

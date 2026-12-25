@@ -3,7 +3,8 @@ import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Gate from '@/pages/Gate'
 import Plan from '@/pages/Plan'
-import { Journal } from '@/pages/Others'
+import Ritual from '@/pages/Ritual'
+import { Journal, Profile } from '@/pages/Others'
 import { useGameStore } from '@/store/useGameStore'
 import { createInitialState } from '@/services/progression/engine'
 import { api, setAuth } from '@/services/api/client'
@@ -168,10 +169,10 @@ describe('Part E: Server-owned progression UI wiring (behind serverProgression f
     expect(screen.getAllByRole('textbox')[1].value).toBe('Too brief')
   })
 
-  it('PROOF[P-PROG-09] uncovered client progression actions are blocked with authored message when serverProgression is true (with negative control)', () => {
+  it('PROOF[P-PROG-09] Journal and Plan are unblocked while remaining uncovered actions (such as Ritual) are blocked with authored message when serverProgression is true (with negative control)', () => {
     const blockedMsg = "This isn't available yet while server progress is on"
 
-    // 1. Journal reflection blocked when serverProgression is true
+    // 1. Journal reflection is unblocked when serverProgression is true (client-owned progress.reflections)
     render(
       <MemoryRouter>
         <Journal />
@@ -181,32 +182,38 @@ describe('Part E: Server-owned progression UI wiring (behind serverProgression f
       target: { value: 'A reflection that is longer than twelve characters.' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(blockedMsg)
-    expect(useGameStore.getState().game.progress.reflections).toHaveLength(0)
+    expect(useGameStore.getState().game.progress.reflections).toHaveLength(1)
 
-    // 2. Plan save blocked when serverProgression is true
+    // 2. Plan save is unblocked when serverProgression is true (client-owned progress.dailyPlans)
     render(
       <MemoryRouter>
         <Plan />
       </MemoryRouter>,
     )
     fireEvent.click(screen.getAllByRole('button', { name: /Save plan/i })[0])
-    expect(screen.getAllByRole('alert').some((el) => el.textContent.includes(blockedMsg))).toBe(true)
+    expect(screen.queryAllByRole('alert').some((el) => el.textContent.includes(blockedMsg))).toBe(false)
 
-    // Negative control: when serverProgression is false, Journal Save works normally
-    useGameStore.setState({ serverProgression: false })
+    // 3. Remaining uncovered action (Profile -> Erase all progress) is blocked with authored message when serverProgression is true
     render(
       <MemoryRouter>
-        <Journal />
+        <Profile />
       </MemoryRouter>,
     )
-    const inputs = screen.getAllByLabelText('Reflection')
-    fireEvent.change(inputs[inputs.length - 1], {
-      target: { value: 'A reflection that is longer than twelve characters.' },
-    })
-    const saves = screen.getAllByRole('button', { name: 'Save' })
-    fireEvent.click(saves[saves.length - 1])
-    expect(useGameStore.getState().game.progress.reflections).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: /Erase all progress/i }))
+    expect(screen.getByRole('alert')).toHaveTextContent(blockedMsg)
+
+    // Negative control: when serverProgression is false, Profile does not show the server-progress block message
+    useGameStore.setState({ serverProgression: false })
+    cleanup()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(
+      <MemoryRouter>
+        <Profile />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Erase all progress/i }))
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(screen.queryByText(blockedMsg)).not.toBeInTheDocument()
   })
 
   it('PROOF[P-PROG-10] when serverProgression is true, commitments gate requires only hasSave and live session, not local sync state (with negative control)', async () => {

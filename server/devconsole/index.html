@@ -997,6 +997,17 @@
               <p class="font-mono text-sm text-gray-200">${d.emailTransport || 'Console / Test'}</p>
             </div>
           </div>
+          <div class="mt-4 p-4 rounded bg-gray-900 border border-gray-800 space-y-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-300 font-mono">Why isn't semantic running?</h3>
+            <div class="space-y-1 font-mono text-xs">
+              ${(d.semanticGates || []).map(g => `
+                <div class="flex items-center justify-between p-1.5 rounded bg-gray-950 border border-gray-800">
+                  <span class="${g.ok ? 'text-emerald-300' : 'text-rose-300'}">${g.ok ? '✓' : '✗'} ${g.label}</span>
+                  <span class="px-1.5 py-0.5 rounded text-[10px] ${g.ok ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'}">${g.reasonCode}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
         `;
       } catch (err) {
         document.getElementById('health-details').innerHTML = '<p class="text-rose-400 text-xs">Failed to load health status.</p>';

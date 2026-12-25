@@ -8,18 +8,23 @@ import {
   levelFromXp,
   normalizeLoadedState,
 } from '@/services/progression/engine'
+import { scaleXp } from '@/services/progression/xp'
 import { getGateById, getQuest } from '@/data/catalog'
-import { createSemanticInput } from '@/services/evaluation/semanticContract'
-import { evaluateJudgeReward } from '../../progression/semanticJudge.js'
+import {
+  detectDeterministicCopyPaste,
+  evaluateJudgeV2Result,
+} from '../../progression/semanticJudgeV2.js'
+import { createGeminiJudgeV2 } from '../../geminiSemanticJudgeV2.js'
 import { transitionStageAttempt } from './domain/stageAttemptMachine.js'
 
 /**
  * State Ownership Boundary (Vertical Slice V1):
- * - Server-owned fields: `progress` (gates, days, questsCompleted, practiceMinutes, streak,
- *   reflections, events, history) and `player` progression stats (xp, mp, sp, ap, dp, kp, cp,
- *   attributes, attributeHistory, currentArcana, currentGate, titles, achievements).
- * - Client-owned fields: `settings` (theme, difficulty, availableDays, notifications),
- *   client-side unsent `drafts`, and profile display (`player.name`, `player.avatar`).
+ * - Server-owned fields: `progress` (gates, days, questsCompleted, practiceMinutes,
+ *   longestFocusMinutes, knowledgeQuests, listeningPractices, observationQuests, streak,
+ *   missedThenReturned, events, history) and `player` progression stats (xp, mp, sp, ap,
+ *   dp, kp, cp, attributes, attributeHistory, currentArcana, currentGate, titles, achievements).
+ * - Client-owned fields: `settings`, client `drafts`, `progress.dailyPlans`,
+ *   `progress.reflections`, and profile display (`player.name`, `player.avatar`).
  */
 export const SERVER_OWNED_PLAYER_FIELDS = Object.freeze([
   'xp',
@@ -45,24 +50,39 @@ export function isSemanticRewardsEnabled(env = process.env) {
   return env?.SEMANTIC_REWARDS === '1'
 }
 
-export function areSemanticDecisionsApproved(masterPromptPath = null) {
+export function areSemanticDecisionsApproved(approvalsPath = null) {
   try {
-    const filePath = masterPromptPath || path.resolve(process.cwd(), 'docs', 'AGENT_MASTER_PROMPT.md')
+    const filePath = approvalsPath || path.resolve(process.cwd(), 'config', 'approvals.json')
     if (!fs.existsSync(filePath)) return false
-    const content = fs.readFileSync(filePath, 'utf8')
-    const required = ['D-14', 'D-17', 'D-18', 'D-19']
-    for (const id of required) {
-      const lineMatch = content.match(new RegExp(`^${id}\\b.*$`, 'm'))
-      if (!lineMatch) return false
-      const line = lineMatch[0]
-      if (/\bNOT\s+APPROVED\b/i.test(line) || !/\bAPPROVED\b/i.test(line)) {
-        return false
-      }
-    }
-    return true
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    return Boolean(parsed['D-14'] && parsed['D-17'] && parsed['D-18'] && parsed['D-19'])
   } catch {
     return false
   }
+}
+
+export function getSemanticGatesStatus({ db = null, userId = null, env = process.env, approvalOverride = false } = {}) {
+  const approvalsOk = approvalOverride === true || areSemanticDecisionsApproved()
+  const flagOk = isSemanticRewardsEnabled(env)
+  const keyOk = Boolean(typeof env?.GEMINI_API_KEY === 'string' && env.GEMINI_API_KEY.trim())
+
+  let consentOk = false
+  if (db && userId) {
+    try {
+      const row = db.prepare('select semantic_consent from user_settings where user_id=?').get(userId)
+      consentOk = Boolean(row?.semantic_consent)
+    } catch {
+      consentOk = false
+    }
+  }
+
+  return [
+    { id: 'approvals', label: 'Policy approvals (D-14, D-17, D-18, D-19)', ok: approvalsOk, reasonCode: approvalsOk ? 'OK' : 'SEMANTIC_APPROVAL_PENDING' },
+    { id: 'semanticRewards', label: 'SEMANTIC_REWARDS flag', ok: flagOk, reasonCode: flagOk ? 'OK' : 'SEMANTIC_OFF' },
+    { id: 'keyConfigured', label: 'Gemini API key configured', ok: keyOk, reasonCode: keyOk ? 'OK' : 'SEMANTIC_NOT_CONFIGURED' },
+    { id: 'consent', label: 'User semanticConsent', ok: consentOk, reasonCode: consentOk ? 'OK' : 'SEMANTIC_CONSENT_OFF' },
+    { id: 'judgeV2Wired', label: 'Judge v2 (alg13-judge-v1) wired', ok: true, reasonCode: 'OK' },
+  ]
 }
 
 function canonicalJson(value) {
@@ -177,6 +197,7 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     legacyImportedAt,
     serverProgression: isServerProgressionEnabled(env),
     semanticRewards: isSemanticRewardsEnabled(env),
+    semanticGates: getSemanticGatesStatus({ db, userId, env }),
     player: {
       level: levelFromXp(state.player?.xp || 0),
       xp: state.player?.xp || 0,
@@ -277,6 +298,7 @@ export async function submitStageServer({
       attemptState,
       evaluation: alg01Result.evaluation || null,
       rewards: { xp: 0, cp: 0, ap: 0 },
+      checkedBy: 'keywords',
       semanticStatus: 'SEMANTIC_SKIPPED',
     }
 
@@ -321,8 +343,9 @@ export async function submitStageServer({
     }
   }
 
-  // 3. ALG-01 accepted; check whether ALG-13 semantic judge should run
+  // 3. ALG-01 accepted; check whether Judge v2 (alg13-judge-v1) should run
   let semanticStatus = 'SEMANTIC_OFF'
+  let checkedBy = 'keywords'
   let alg13Category = null
   let alg13QualityMul = null
   let finalState = alg01Result.state
@@ -338,98 +361,112 @@ export async function submitStageServer({
   }
 
   const approvalsReady = approvalOverride === true || areSemanticDecisionsApproved()
-  const canRunSemantic = isSemanticRewardsEnabled(env) && semanticConsent && approvalsReady && typeof getSemanticProvider === 'function'
+  const flagOn = isSemanticRewardsEnabled(env)
+  const rawProvider = typeof getSemanticProvider === 'function' ? getSemanticProvider() : null
+  const injectedJudgeV2 = rawProvider && typeof rawProvider.evaluate === 'function' ? rawProvider : null
+  const hasKey = Boolean(typeof env?.GEMINI_API_KEY === 'string' && env.GEMINI_API_KEY.trim())
+  const providerAvailable = Boolean(injectedJudgeV2 || hasKey)
 
-  if (isSemanticRewardsEnabled(env) && !semanticConsent) {
-    semanticStatus = 'SEMANTIC_CONSENT_OFF'
-  } else if (isSemanticRewardsEnabled(env) && !approvalsReady) {
+  if (!flagOn) {
+    semanticStatus = 'SEMANTIC_OFF'
+  } else if (!approvalsReady) {
     semanticStatus = 'SEMANTIC_APPROVAL_PENDING'
-  } else if (canRunSemantic) {
+  } else if (!semanticConsent) {
+    semanticStatus = 'SEMANTIC_CONSENT_OFF'
+  } else if (!providerAvailable) {
+    semanticStatus = 'SEMANTIC_NOT_CONFIGURED'
+  } else {
     const fields = submission || (reflection ? { reflection } : {})
-    const semanticInputRes = createSemanticInput({ gateId, stageId: questId, fields })
-    if (semanticInputRes.valid) {
-      try {
-        const provider = getSemanticProvider()
-        const interp = await provider.interpret(semanticInputRes.input)
-        let mappedCategory = 'adequate'
-        if (interp?.action?.status === 'NOT_STARTED') mappedCategory = 'thin'
-        else if (interp?.action?.status === 'COMPLETED') mappedCategory = 'strong'
-        else if (interp?.action?.status === 'OFF_TOPIC') mappedCategory = 'off-topic'
-        else if (interp?.category) mappedCategory = interp.category
+    const gate = found?.gate || getGateById(gateId)
+    const stage = found?.quest || null
+    const gateRecord = currentState.progress?.gates?.[gateId]
+    const others = gate?.days && gateRecord?.days
+      ? gate.days.filter((d) => d.id !== questId).map((d) => gateRecord.days[d.day]?.reflection || '')
+      : []
 
+    try {
+      // Deterministic pre-model copy-paste detection runs first
+      const cp = detectDeterministicCopyPaste({ fields, gate, stage, others })
+      let judgeV2Res
+      if (cp.detected) {
+        judgeV2Res = {
+          verdict: 'needs-revision',
+          category: 'copy-paste',
+          qualityMul: 0,
+          reasonCodes: ['COPY_PASTE'],
+        }
+      } else {
+        const judgeV2 = injectedJudgeV2 || createGeminiJudgeV2({ env })
+        const rawV2 = await judgeV2.evaluate({ gate, stage, fields })
+        judgeV2Res = evaluateJudgeV2Result(rawV2)
+      }
+
+      alg13Category = judgeV2Res.category
+      alg13QualityMul = judgeV2Res.qualityMul
+      semanticStatus = 'SEMANTIC_SCORED'
+      checkedBy = 'semantic'
+
+      if (judgeV2Res.verdict === 'needs-revision') {
+        attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_NEEDS_REVISION').state
+        const revPayload = {
+          ok: false,
+          error: 'needs-revision',
+          decision: 'NEEDS_REVISION',
+          attemptState,
+          alg13Category,
+          alg13QualityMul: 0,
+          rewards: { xp: 0, cp: 0, ap: 0 },
+          checkedBy,
+          semanticStatus,
+        }
+        const nowIso = clk.iso()
+        db.exec('begin immediate')
+        try {
+          db.prepare(`
+            insert into stage_evaluations(
+              id, user_id, gate_id, quest_id, attempt_state, decision,
+              alg01_score, alg01_confidence, alg13_category, alg13_quality_mul,
+              semantic_status, reason_codes_json, created_at
+            ) values(?, ?, ?, ?, ?, 'NEEDS_REVISION', ?, ?, ?, 0, ?, ?, ?)
+          `).run(
+            crypto.randomUUID(),
+            userId,
+            gateId,
+            questId,
+            attemptState,
+            alg01Result.evaluation?.qualityScore ?? null,
+            alg01Result.evaluation?.confidence ?? null,
+            alg13Category,
+            semanticStatus,
+            JSON.stringify(judgeV2Res.reasonCodes || ['OFF_TOPIC']),
+            nowIso,
+          )
+          db.prepare(`
+            insert into progression_idempotency(
+              user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
+            ) values(?, ?, 'stage-submission', ?, 422, ?, ?)
+          `).run(userId, key, requestHash, JSON.stringify(revPayload), nowIso)
+          db.exec('commit')
+          return { status: 422, body: revPayload }
+        } catch (err) {
+          db.exec('rollback')
+          throw err
+        }
+      } else {
         const baseXp = found?.quest?.rewards?.xp || 0
         const difficulty = currentState.settings?.difficulty || 'standard'
-        const judgeResult = evaluateJudgeReward({
-          baseXp,
-          difficulty,
-          structuralScore: (alg01Result.evaluation?.qualityScore || 80) / 100,
-          semanticOutput: {
-            schemaVersion: 'alg13-v1',
-            category: mappedCategory,
-            relevance: mappedCategory === 'off-topic' || mappedCategory === 'injection' ? 0.05 : 0.9,
-            depth: mappedCategory === 'thin' ? 0.3 : 0.85,
-            authenticity: mappedCategory === 'copy-paste' || mappedCategory === 'injection' ? 0.05 : 0.9,
-            reasonCodes: [mappedCategory === 'off-topic' ? 'OFF_TOPIC' : 'ON_TOPIC'],
-          },
-        })
-        alg13Category = mappedCategory
-        alg13QualityMul = judgeResult.qualityMul
-        semanticStatus = 'SEMANTIC_SCORED'
-
-        if (judgeResult.verdict === 'needs-revision') {
-          attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_NEEDS_REVISION').state
-          const revPayload = {
-            ok: false,
-            error: 'needs-revision',
-            decision: 'NEEDS_REVISION',
-            attemptState,
-            alg13Category,
-            alg13QualityMul: 0,
-            rewards: { xp: 0, cp: 0, ap: 0 },
-            semanticStatus,
-          }
-          const nowIso = clk.iso()
-          db.exec('begin immediate')
-          try {
-            db.prepare(`
-              insert into stage_evaluations(
-                id, user_id, gate_id, quest_id, attempt_state, decision,
-                alg01_score, alg01_confidence, alg13_category, alg13_quality_mul,
-                semantic_status, reason_codes_json, created_at
-              ) values(?, ?, ?, ?, ?, 'NEEDS_REVISION', ?, ?, ?, 0, ?, ?, ?)
-            `).run(
-              crypto.randomUUID(),
-              userId,
-              gateId,
-              questId,
-              attemptState,
-              alg01Result.evaluation?.qualityScore ?? null,
-              alg01Result.evaluation?.confidence ?? null,
-              alg13Category,
-              semanticStatus,
-              JSON.stringify(['OFF_TOPIC']),
-              nowIso,
-            )
-            db.prepare(`
-              insert into progression_idempotency(
-                user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
-              ) values(?, ?, 'stage-submission', ?, 422, ?, ?)
-            `).run(userId, key, requestHash, JSON.stringify(revPayload), nowIso)
-            db.exec('commit')
-            return { status: 422, body: revPayload }
-          } catch (err) {
-            db.exec('rollback')
-            throw err
-          }
-        } else if (judgeResult.xp !== finalRewards.xp) {
-          const deltaXp = judgeResult.xp - finalRewards.xp
+        const baselineXp = scaleXp(baseXp, difficulty)
+        const adjustedXp = Math.round(baselineXp * judgeV2Res.qualityMul)
+        if (adjustedXp !== finalRewards.xp) {
+          const deltaXp = adjustedXp - finalRewards.xp
           finalState.player.xp = Math.max(0, (finalState.player.xp || 0) + deltaXp)
-          finalRewards.xp = judgeResult.xp
+          finalRewards.xp = adjustedXp
         }
-      } catch {
-        // Fallback to ALG-01 rewards with status code
-        semanticStatus = 'SEMANTIC_PROVIDER_UNAVAILABLE'
       }
+    } catch {
+      // Fallback to ALG-01 rewards with status code
+      checkedBy = 'keywords'
+      semanticStatus = 'SEMANTIC_PROVIDER_UNAVAILABLE'
     }
   }
 
@@ -461,6 +498,7 @@ export async function submitStageServer({
     evaluation: alg01Result.evaluation || null,
     alg13Category,
     alg13QualityMul,
+    checkedBy,
     semanticStatus,
     ...(isServerProgressionEnabled(env)
       ? { state: { player: finalState.player, progress: finalState.progress } }

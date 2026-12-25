@@ -48,7 +48,12 @@ export async function handleSaveRoute({
       stateToStore = {
         ...state,
         player: nextPlayer,
-        progress: base.progress,
+        progress: {
+          ...(base.progress || {}),
+          // Client-owned progress fields:
+          dailyPlans: state.progress?.dailyPlans ?? base.progress?.dailyPlans ?? {},
+          reflections: state.progress?.reflections ?? base.progress?.reflections ?? [],
+        },
       }
     }
 
