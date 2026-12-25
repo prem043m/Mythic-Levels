@@ -467,4 +467,25 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
     docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#8',
     status: 'active',
   },
+  {
+    id: 'P-PROG-01',
+    title: 'Server-owned stage submission matches client rewards when semantic is off',
+    area: 'progression',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
+    status: 'active',
+  },
+  {
+    id: 'P-PROG-02',
+    title: 'Legacy saves import once as LEGACY_IMPORT and PUT /api/save ignores server-owned fields under SERVER_PROGRESSION',
+    area: 'progression',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
+    status: 'active',
+  },
+  {
+    id: 'P-PROG-03',
+    title: 'Progression scenarios and D-14..D-19 approval gate enforce idempotency and semantic safety',
+    area: 'progression',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
+    status: 'active',
+  },
 ])

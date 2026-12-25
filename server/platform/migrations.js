@@ -15,6 +15,7 @@ export function runMigrations(db, { clock = () => new Date(), sessionTtlSeconds 
     { version: 1, name: '001_baseline', run: migrate001Baseline },
     { version: 2, name: '002_usage_counters', run: migrate002UsageCounters },
     { version: 3, name: '003_settings', run: migrate003Settings },
+    { version: 4, name: '004_progression', run: migrate004Progression },
   ]
 
   const appliedRows = db.prepare('select version from schema_migrations').all()
@@ -202,6 +203,73 @@ function migrate003Settings(db) {
       coach_ai_consent integer not null default 0 check(coach_ai_consent in (0, 1)),
       semantic_consent integer not null default 0 check(semantic_consent in (0, 1)),
       updated_at text not null
+    );
+  `)
+}
+
+function migrate004Progression(db) {
+  db.exec(`
+    create table if not exists progression_state(
+      user_id integer primary key references users(id),
+      state_json text not null,
+      revision integer not null default 1,
+      legacy_imported_at text,
+      updated_at text not null
+    );
+
+    create table if not exists reward_ledger(
+      id text primary key,
+      user_id integer not null references users(id),
+      submission_id text,
+      entry_type text not null check(entry_type in ('LEGACY_IMPORT','STAGE_REWARD')),
+      gate_id text,
+      quest_id text,
+      xp integer not null default 0,
+      cp integer not null default 0,
+      ap integer not null default 0,
+      mp integer not null default 0,
+      sp integer not null default 0,
+      dp integer not null default 0,
+      kp integer not null default 0,
+      metadata_json text not null default '{}',
+      created_at text not null
+    );
+    create index if not exists reward_ledger_user_idx
+      on reward_ledger(user_id, created_at desc);
+    create trigger if not exists reward_ledger_no_update
+      before update on reward_ledger
+      begin select raise(abort, 'reward ledger is append-only'); end;
+    create trigger if not exists reward_ledger_no_delete
+      before delete on reward_ledger
+      begin select raise(abort, 'reward ledger is append-only'); end;
+
+    create table if not exists stage_evaluations(
+      id text primary key,
+      user_id integer not null references users(id),
+      gate_id text not null,
+      quest_id text not null,
+      attempt_state text not null,
+      decision text not null,
+      alg01_score real,
+      alg01_confidence real,
+      alg13_category text,
+      alg13_quality_mul real,
+      semantic_status text,
+      reason_codes_json text not null default '[]',
+      created_at text not null
+    );
+    create index if not exists stage_evaluations_user_idx
+      on stage_evaluations(user_id, created_at desc);
+
+    create table if not exists progression_idempotency(
+      user_id integer not null references users(id),
+      idempotency_key text not null check(length(idempotency_key) between 1 and 128),
+      operation text not null,
+      request_hash text not null check(length(request_hash)=64),
+      response_status integer not null,
+      response_json text not null,
+      created_at text not null,
+      primary key(user_id, idempotency_key)
     );
   `)
 }

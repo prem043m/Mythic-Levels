@@ -125,6 +125,10 @@ export const api = {
   logout: () => request('POST', '/auth/logout', {}),
   getSave: () => request('GET', '/save'),
   putSave: (state, baseRevision, force = false) => request('PUT', '/save', { state, baseRevision, force, deviceId: getDeviceId() }),
+  getProgressionToday: () => request('GET', '/progression/today'),
+  submitStageSubmission: (payload, idempotencyKey) => request('POST', '/progression/stage-submissions', payload, {
+    headers: { 'Idempotency-Key': idempotencyKey },
+  }),
   coach: (question, gateId) => request('POST', '/coach', { question, gateId }),
   semanticStatus: () => request('GET', '/semantic/status'),
   semanticAdvisory: (payload) => request('POST', '/semantic-advisory', payload),

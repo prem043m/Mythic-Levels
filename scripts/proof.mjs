@@ -20,6 +20,7 @@ const SERVER_TEST_FILES = [
   'server/stateMachines.test.js',
   'server/devConsole.test.js',
   'server/coach.test.js',
+  'server/progression.test.js',
 ]
 
 function parseArgs(argv) {

@@ -1,0 +1,529 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { asClock } from '../../platform/clock.js'
+import {
+  completeQuest,
+  createInitialState,
+  levelFromXp,
+  normalizeLoadedState,
+} from '@/services/progression/engine'
+import { getGateById, getQuest } from '@/data/catalog'
+import { createSemanticInput } from '@/services/evaluation/semanticContract'
+import { evaluateJudgeReward } from '../../progression/semanticJudge.js'
+import { transitionStageAttempt } from './domain/stageAttemptMachine.js'
+
+/**
+ * State Ownership Boundary (Vertical Slice V1):
+ * - Server-owned fields: `progress` (gates, days, questsCompleted, practiceMinutes, streak,
+ *   reflections, events, history) and `player` progression stats (xp, mp, sp, ap, dp, kp, cp,
+ *   attributes, attributeHistory, currentArcana, currentGate, titles, achievements).
+ * - Client-owned fields: `settings` (theme, difficulty, availableDays, notifications),
+ *   client-side unsent `drafts`, and profile display (`player.name`, `player.avatar`).
+ */
+export const SERVER_OWNED_PLAYER_FIELDS = Object.freeze([
+  'xp',
+  'mp',
+  'sp',
+  'ap',
+  'dp',
+  'kp',
+  'cp',
+  'attributes',
+  'attributeHistory',
+  'currentArcana',
+  'currentGate',
+  'titles',
+  'achievements',
+])
+
+export function isServerProgressionEnabled(env = process.env) {
+  return env?.SERVER_PROGRESSION === '1'
+}
+
+export function isSemanticRewardsEnabled(env = process.env) {
+  return env?.SEMANTIC_REWARDS === '1'
+}
+
+export function areSemanticDecisionsApproved(masterPromptPath = null) {
+  try {
+    const filePath = masterPromptPath || path.resolve(process.cwd(), 'docs', 'AGENT_MASTER_PROMPT.md')
+    if (!fs.existsSync(filePath)) return false
+    const content = fs.readFileSync(filePath, 'utf8')
+    const required = ['D-14', 'D-17', 'D-18', 'D-19']
+    for (const id of required) {
+      const lineMatch = content.match(new RegExp(`^${id}\\b.*$`, 'm'))
+      if (!lineMatch) return false
+      const line = lineMatch[0]
+      if (/\bNOT\s+APPROVED\b/i.test(line) || !/\bAPPROVED\b/i.test(line)) {
+        return false
+      }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  const keys = Object.keys(value).sort()
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`
+}
+
+function hashRequestPayload(payload) {
+  return crypto.createHash('sha256').update(canonicalJson(payload)).digest('hex')
+}
+
+export function validIdempotencyKey(key) {
+  return typeof key === 'string' && key.trim().length >= 1 && key.trim().length <= 128
+}
+
+/**
+ * Ensures a user has a row in `progression_state`.
+ * If absent and a legacy save exists in `saves`, imports it once as `LEGACY_IMPORT`
+ * into `reward_ledger` with no replay.
+ */
+export function ensureProgressionState(db, userId, clock) {
+  const clk = asClock(clock)
+  const existing = db.prepare('select state_json, revision, legacy_imported_at from progression_state where user_id=?').get(userId)
+  if (existing) {
+    return {
+      state: normalizeLoadedState(JSON.parse(existing.state_json)),
+      revision: existing.revision,
+      legacyImportedAt: existing.legacy_imported_at,
+      importedNow: false,
+    }
+  }
+
+  const nowIso = clk.iso()
+  const saveRow = db.prepare('select state from saves where user_id=?').get(userId)
+  let state
+  let legacyImportedAt = null
+
+  if (saveRow?.state) {
+    state = normalizeLoadedState(JSON.parse(saveRow.state))
+    legacyImportedAt = nowIso
+  } else {
+    state = createInitialState({ name: 'Seeker' })
+  }
+
+  db.prepare(`
+    insert into progression_state(user_id, state_json, revision, legacy_imported_at, updated_at)
+    values(?, ?, 1, ?, ?)
+    on conflict(user_id) do nothing
+  `).run(userId, JSON.stringify(state), legacyImportedAt, nowIso)
+
+  if (legacyImportedAt) {
+    const existingImport = db.prepare("select id from reward_ledger where user_id=? and entry_type='LEGACY_IMPORT'").get(userId)
+    if (!existingImport) {
+      const p = state.player || {}
+      db.prepare(`
+        insert into reward_ledger(
+          id, user_id, submission_id, entry_type, gate_id, quest_id,
+          xp, cp, ap, mp, sp, dp, kp, metadata_json, created_at
+        ) values(?, ?, null, 'LEGACY_IMPORT', null, null, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        crypto.randomUUID(),
+        userId,
+        Number(p.xp) || 0,
+        Number(p.cp) || 0,
+        Number(p.ap) || 0,
+        Number(p.mp) || 0,
+        Number(p.sp) || 0,
+        Number(p.dp) || 0,
+        Number(p.kp) || 0,
+        JSON.stringify({ source: 'saves', importedAt: nowIso }),
+        nowIso,
+      )
+    }
+  }
+
+  const row = db.prepare('select state_json, revision, legacy_imported_at from progression_state where user_id=?').get(userId)
+  return {
+    state: normalizeLoadedState(JSON.parse(row.state_json)),
+    revision: row.revision,
+    legacyImportedAt: row.legacy_imported_at,
+    importedNow: Boolean(legacyImportedAt),
+  }
+}
+
+export function getProgressionToday({ db, userId, clock, env = process.env }) {
+  const clk = asClock(clock)
+  const dateKey = clk.iso().slice(0, 10)
+  const { state, revision, legacyImportedAt } = ensureProgressionState(db, userId, clk)
+  const arcana = state.player?.currentArcana || 'beast'
+  const gateNum = state.player?.currentGate || 1
+  const gates = state.progress?.gates || {}
+  const activeGateId = Object.keys(gates).find((id) => gates[id]?.unlocked && !gates[id]?.completedAt) || 'beast-01'
+  const gate = getGateById(activeGateId)
+  const gateRecord = gates[activeGateId] || { days: {} }
+  const completedTodayCount = gate
+    ? gate.days.filter((d) => gateRecord.days?.[d.day]?.completedDate === dateKey).length
+    : 0
+  const nextStage = gate
+    ? gate.days.find((d) => !gateRecord.days?.[d.day]?.completedAt) || null
+    : null
+
+  return {
+    dateKey,
+    revision,
+    legacyImportedAt,
+    serverProgression: isServerProgressionEnabled(env),
+    semanticRewards: isSemanticRewardsEnabled(env),
+    player: {
+      level: levelFromXp(state.player?.xp || 0),
+      xp: state.player?.xp || 0,
+      cp: state.player?.cp || 0,
+      ap: state.player?.ap || 0,
+      mp: state.player?.mp || 0,
+      sp: state.player?.sp || 0,
+      dp: state.player?.dp || 0,
+      kp: state.player?.kp || 0,
+      currentArcana: arcana,
+      currentGate: gateNum,
+    },
+    activeGateId,
+    completedTodayCount,
+    dailyStageLimit: 1,
+    nextStage: nextStage ? { id: nextStage.id, day: nextStage.day, title: nextStage.title } : null,
+  }
+}
+
+export async function submitStageServer({
+  db,
+  userId,
+  idempotencyKey,
+  body,
+  clock,
+  env = process.env,
+  getSemanticProvider = null,
+  approvalOverride = false,
+}) {
+  const clk = asClock(clock)
+  if (!validIdempotencyKey(idempotencyKey)) {
+    return { status: 400, body: { error: 'invalid-idempotency-key' } }
+  }
+  const key = idempotencyKey.trim()
+
+  const gateId = typeof body?.gateId === 'string' ? body.gateId : ''
+  const questId = typeof body?.questId === 'string' ? body.questId : ''
+  const reflection = typeof body?.reflection === 'string' ? body.reflection : ''
+  const submission = body?.submission && typeof body.submission === 'object' ? body.submission : null
+  const durationMinutes = body?.durationMinutes
+
+  if (!gateId || !questId) {
+    return { status: 400, body: { error: 'invalid-request', message: 'gateId and questId are required.' } }
+  }
+
+  const requestHash = hashRequestPayload({ gateId, questId, reflection, submission, durationMinutes })
+
+  // 1. Check idempotency before running evaluation
+  const existingReq = db.prepare(`
+    select request_hash, response_status, response_json
+    from progression_idempotency where user_id=? and idempotency_key=?
+  `).get(userId, key)
+  if (existingReq) {
+    if (existingReq.request_hash !== requestHash) {
+      return { status: 409, body: { error: 'idempotency-conflict' } }
+    }
+    return {
+      status: existingReq.response_status,
+      body: { ...JSON.parse(existingReq.response_json), idempotentReplay: true },
+    }
+  }
+
+  // 2. Stage-attempt state machine: draft -> submitted -> evaluating
+  let sm = transitionStageAttempt('draft', 'SUBMIT')
+  sm = transitionStageAttempt(sm.state, 'START_EVALUATION')
+  const evaluatingState = sm.state
+
+  const dateKey = clk.iso().slice(0, 10)
+  const { state: currentState } = ensureProgressionState(db, userId, clk)
+
+  // Apply user's stored difficulty if present
+  const found = getQuest(gateId, questId)
+  const alg01Result = completeQuest(currentState, {
+    gateId,
+    questId,
+    reflection,
+    submission,
+    durationMinutes,
+    dateKey,
+  })
+
+  // Handle non-accepted / domain errors from ALG-01
+  if (!alg01Result.ok) {
+    const isRevision = alg01Result.decision === 'NEEDS_REVISION'
+    const isReview = alg01Result.decision === 'REVIEW_REQUIRED'
+    let attemptState = evaluatingState
+    if (isRevision) attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_NEEDS_REVISION').state
+    else if (isReview) attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_REVIEW_REQUIRED').state
+
+    const errStatus = alg01Result.error === 'not-accepted' ? 422 : 400
+    const errPayload = {
+      ok: false,
+      error: alg01Result.error,
+      decision: alg01Result.decision || 'REJECTED',
+      attemptState,
+      evaluation: alg01Result.evaluation || null,
+      rewards: { xp: 0, cp: 0, ap: 0 },
+      semanticStatus: 'SEMANTIC_SKIPPED',
+    }
+
+    const nowIso = clk.iso()
+    db.exec('begin immediate')
+    try {
+      const race = db.prepare('select request_hash, response_status, response_json from progression_idempotency where user_id=? and idempotency_key=?').get(userId, key)
+      if (race) {
+        db.exec('commit')
+        if (race.request_hash !== requestHash) return { status: 409, body: { error: 'idempotency-conflict' } }
+        return { status: race.response_status, body: { ...JSON.parse(race.response_json), idempotentReplay: true } }
+      }
+      db.prepare(`
+        insert into stage_evaluations(
+          id, user_id, gate_id, quest_id, attempt_state, decision,
+          alg01_score, alg01_confidence, alg13_category, alg13_quality_mul,
+          semantic_status, reason_codes_json, created_at
+        ) values(?, ?, ?, ?, ?, ?, ?, ?, null, null, ?, ?, ?)
+      `).run(
+        crypto.randomUUID(),
+        userId,
+        gateId,
+        questId,
+        attemptState,
+        alg01Result.decision || alg01Result.error,
+        alg01Result.evaluation?.qualityScore ?? null,
+        alg01Result.evaluation?.confidence ?? null,
+        'SEMANTIC_SKIPPED',
+        JSON.stringify(alg01Result.evaluation?.reasonCodes || []),
+        nowIso,
+      )
+      db.prepare(`
+        insert into progression_idempotency(
+          user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
+        ) values(?, ?, 'stage-submission', ?, ?, ?, ?)
+      `).run(userId, key, requestHash, errStatus, JSON.stringify(errPayload), nowIso)
+      db.exec('commit')
+      return { status: errStatus, body: errPayload }
+    } catch (err) {
+      db.exec('rollback')
+      throw err
+    }
+  }
+
+  // 3. ALG-01 accepted; check whether ALG-13 semantic judge should run
+  let semanticStatus = 'SEMANTIC_OFF'
+  let alg13Category = null
+  let alg13QualityMul = null
+  let finalState = alg01Result.state
+  let finalRewards = { ...alg01Result.rewards }
+  let attemptState = evaluatingState
+
+  let semanticConsent = false
+  try {
+    const sRow = db.prepare('select semantic_consent from user_settings where user_id=?').get(userId)
+    semanticConsent = Boolean(sRow?.semantic_consent)
+  } catch {
+    semanticConsent = false
+  }
+
+  const approvalsReady = approvalOverride === true || areSemanticDecisionsApproved()
+  const canRunSemantic = isSemanticRewardsEnabled(env) && semanticConsent && approvalsReady && typeof getSemanticProvider === 'function'
+
+  if (isSemanticRewardsEnabled(env) && !semanticConsent) {
+    semanticStatus = 'SEMANTIC_CONSENT_OFF'
+  } else if (isSemanticRewardsEnabled(env) && !approvalsReady) {
+    semanticStatus = 'SEMANTIC_APPROVAL_PENDING'
+  } else if (canRunSemantic) {
+    const fields = submission || (reflection ? { reflection } : {})
+    const semanticInputRes = createSemanticInput({ gateId, stageId: questId, fields })
+    if (semanticInputRes.valid) {
+      try {
+        const provider = getSemanticProvider()
+        const interp = await provider.interpret(semanticInputRes.input)
+        let mappedCategory = 'adequate'
+        if (interp?.action?.status === 'NOT_STARTED') mappedCategory = 'thin'
+        else if (interp?.action?.status === 'COMPLETED') mappedCategory = 'strong'
+        else if (interp?.action?.status === 'OFF_TOPIC') mappedCategory = 'off-topic'
+        else if (interp?.category) mappedCategory = interp.category
+
+        const baseXp = found?.quest?.rewards?.xp || 0
+        const difficulty = currentState.settings?.difficulty || 'standard'
+        const judgeResult = evaluateJudgeReward({
+          baseXp,
+          difficulty,
+          structuralScore: (alg01Result.evaluation?.qualityScore || 80) / 100,
+          semanticOutput: {
+            schemaVersion: 'alg13-v1',
+            category: mappedCategory,
+            relevance: mappedCategory === 'off-topic' || mappedCategory === 'injection' ? 0.05 : 0.9,
+            depth: mappedCategory === 'thin' ? 0.3 : 0.85,
+            authenticity: mappedCategory === 'copy-paste' || mappedCategory === 'injection' ? 0.05 : 0.9,
+            reasonCodes: [mappedCategory === 'off-topic' ? 'OFF_TOPIC' : 'ON_TOPIC'],
+          },
+        })
+        alg13Category = mappedCategory
+        alg13QualityMul = judgeResult.qualityMul
+        semanticStatus = 'SEMANTIC_SCORED'
+
+        if (judgeResult.verdict === 'needs-revision') {
+          attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_NEEDS_REVISION').state
+          const revPayload = {
+            ok: false,
+            error: 'needs-revision',
+            decision: 'NEEDS_REVISION',
+            attemptState,
+            alg13Category,
+            alg13QualityMul: 0,
+            rewards: { xp: 0, cp: 0, ap: 0 },
+            semanticStatus,
+          }
+          const nowIso = clk.iso()
+          db.exec('begin immediate')
+          try {
+            db.prepare(`
+              insert into stage_evaluations(
+                id, user_id, gate_id, quest_id, attempt_state, decision,
+                alg01_score, alg01_confidence, alg13_category, alg13_quality_mul,
+                semantic_status, reason_codes_json, created_at
+              ) values(?, ?, ?, ?, ?, 'NEEDS_REVISION', ?, ?, ?, 0, ?, ?, ?)
+            `).run(
+              crypto.randomUUID(),
+              userId,
+              gateId,
+              questId,
+              attemptState,
+              alg01Result.evaluation?.qualityScore ?? null,
+              alg01Result.evaluation?.confidence ?? null,
+              alg13Category,
+              semanticStatus,
+              JSON.stringify(['OFF_TOPIC']),
+              nowIso,
+            )
+            db.prepare(`
+              insert into progression_idempotency(
+                user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
+              ) values(?, ?, 'stage-submission', ?, 422, ?, ?)
+            `).run(userId, key, requestHash, JSON.stringify(revPayload), nowIso)
+            db.exec('commit')
+            return { status: 422, body: revPayload }
+          } catch (err) {
+            db.exec('rollback')
+            throw err
+          }
+        } else if (judgeResult.xp !== finalRewards.xp) {
+          const deltaXp = judgeResult.xp - finalRewards.xp
+          finalState.player.xp = Math.max(0, (finalState.player.xp || 0) + deltaXp)
+          finalRewards.xp = judgeResult.xp
+        }
+      } catch {
+        // Fallback to ALG-01 rewards with status code
+        semanticStatus = 'SEMANTIC_PROVIDER_UNAVAILABLE'
+      }
+    }
+  }
+
+  // 4. Transition state machine: evaluating -> accepted -> rewarded
+  const acc = transitionStageAttempt(evaluatingState, 'EVALUATION_ACCEPTED')
+  const rew = transitionStageAttempt(acc.state, 'AWARD_REWARD')
+  attemptState = rew.state
+
+  const submissionId = crypto.randomUUID()
+  const nowIso = clk.iso()
+  const okPayload = {
+    ok: true,
+    submissionId,
+    gateId,
+    questId,
+    attemptState,
+    decision: 'ACCEPTED',
+    rewards: finalRewards,
+    level: levelFromXp(finalState.player?.xp || 0),
+    player: {
+      xp: finalState.player?.xp || 0,
+      cp: finalState.player?.cp || 0,
+      ap: finalState.player?.ap || 0,
+      mp: finalState.player?.mp || 0,
+      sp: finalState.player?.sp || 0,
+      dp: finalState.player?.dp || 0,
+      kp: finalState.player?.kp || 0,
+    },
+    evaluation: alg01Result.evaluation || null,
+    alg13Category,
+    alg13QualityMul,
+    semanticStatus,
+  }
+
+  db.exec('begin immediate')
+  try {
+    const race = db.prepare('select request_hash, response_status, response_json from progression_idempotency where user_id=? and idempotency_key=?').get(userId, key)
+    if (race) {
+      db.exec('commit')
+      if (race.request_hash !== requestHash) return { status: 409, body: { error: 'idempotency-conflict' } }
+      return { status: race.response_status, body: { ...JSON.parse(race.response_json), idempotentReplay: true } }
+    }
+
+    db.prepare(`
+      update progression_state
+      set state_json=?, revision=revision+1, updated_at=?
+      where user_id=?
+    `).run(JSON.stringify(finalState), nowIso, userId)
+
+    db.prepare(`
+      insert into reward_ledger(
+        id, user_id, submission_id, entry_type, gate_id, quest_id,
+        xp, cp, ap, mp, sp, dp, kp, metadata_json, created_at
+      ) values(?, ?, ?, 'STAGE_REWARD', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      crypto.randomUUID(),
+      userId,
+      submissionId,
+      gateId,
+      questId,
+      Number(finalRewards.xp) || 0,
+      Number(finalRewards.cp) || 0,
+      Number(finalRewards.ap) || 0,
+      Number(finalRewards.mp) || 0,
+      Number(finalRewards.sp) || 0,
+      Number(finalRewards.dp) || 0,
+      Number(finalRewards.kp) || 0,
+      JSON.stringify({ semanticStatus, alg13Category, alg13QualityMul }),
+      nowIso,
+    )
+
+    db.prepare(`
+      insert into stage_evaluations(
+        id, user_id, gate_id, quest_id, attempt_state, decision,
+        alg01_score, alg01_confidence, alg13_category, alg13_quality_mul,
+        semantic_status, reason_codes_json, created_at
+      ) values(?, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      crypto.randomUUID(),
+      userId,
+      gateId,
+      questId,
+      attemptState,
+      alg01Result.evaluation?.qualityScore ?? null,
+      alg01Result.evaluation?.confidence ?? null,
+      alg13Category,
+      alg13QualityMul,
+      semanticStatus,
+      JSON.stringify(alg01Result.evaluation?.reasonCodes || []),
+      nowIso,
+    )
+
+    db.prepare(`
+      insert into progression_idempotency(
+        user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
+      ) values(?, ?, 'stage-submission', ?, 200, ?, ?)
+    `).run(userId, key, requestHash, JSON.stringify(okPayload), nowIso)
+
+    db.exec('commit')
+    return { status: 200, body: okPayload }
+  } catch (err) {
+    db.exec('rollback')
+    throw err
+  }
+}

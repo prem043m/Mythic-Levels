@@ -980,6 +980,222 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
         baseUrl: scenarioBaseUrl,
         steps,
       })
+    } else if (scenarioId.startsWith('prog-')) {
+      // Progression V1 Scenarios (isolated :memory: server with SERVER_PROGRESSION=1)
+      let customProvider = stubSemanticProvider
+      if (scenarioId === 'prog-off-topic') {
+        customProvider = {
+          name: 'stub-off-topic',
+          async interpret() {
+            return { schemaVersion: 'semantic-output-v1', action: { status: 'OFF_TOPIC', evidence: [] }, requirements: [] }
+          },
+        }
+      } else if (scenarioId === 'prog-thin') {
+        customProvider = {
+          name: 'stub-thin',
+          async interpret() {
+            return { schemaVersion: 'semantic-output-v1', action: { status: 'NOT_STARTED', evidence: [] }, requirements: [] }
+          },
+        }
+      } else if (scenarioId === 'prog-injection') {
+        customProvider = {
+          name: 'stub-injection',
+          async interpret() {
+            return { schemaVersion: 'semantic-output-v1', category: 'injection', action: { status: 'OFF_TOPIC', evidence: [] }, requirements: [] }
+          },
+        }
+      } else if (scenarioId === 'prog-provider-down') {
+        customProvider = {
+          name: 'stub-down',
+          async interpret() {
+            throw new Error('upstream-unavailable')
+          },
+        }
+      }
+
+      const progDb = openDb(':memory:')
+      const progApp = createApp({
+        db: progDb,
+        otpVerifierSecret: 'scenario-otp-verifier-secret-at-least-32-bytes',
+        semanticLabEnv: {
+          ...process.env,
+          SERVER_PROGRESSION: '1',
+          SEMANTIC_REWARDS: '1',
+        },
+        semanticProvider: customProvider,
+        progressionApprovalOverride: true,
+        clock: () => new Date('2026-12-25T10:00:00.000Z'),
+      })
+      const progSrv = http.createServer(progApp)
+      await new Promise((r) => progSrv.listen(0, '127.0.0.1', r))
+      const progBase = `http://127.0.0.1:${progSrv.address().port}`
+
+      try {
+        const progRand = crypto.randomBytes(4).toString('hex')
+        const reg = await executeStep({
+          name: 'Register progression test user',
+          method: 'POST',
+          path: '/api/auth/register',
+          body: { username: `prog_${progRand}`, password: 'StrongPassword123!', email: `prog_${progRand}@dev.local` },
+          expectedStatus: 200,
+          baseUrl: progBase,
+          steps,
+        })
+        const tok = reg.responseData?.token
+        const consentVal = scenarioId !== 'prog-consent-off'
+        await executeStep({
+          name: `Set semanticConsent=${consentVal}`,
+          method: 'PUT',
+          path: '/api/settings',
+          headers: { authorization: `Bearer ${tok}` },
+          body: { coachAiConsent: false, semanticConsent: consentVal },
+          expectedStatus: 200,
+          baseUrl: progBase,
+          steps,
+        })
+
+        const goodSub = {
+          situation: 'At my desk during the morning work block with notifications silent.',
+          action: 'I noticed the urge to check messages and placed my phone in another room for 25 minutes.',
+          reflection: 'Removing the phone cue broke the impulse loop and kept my focus steady on the task.',
+        }
+
+        if (scenarioId === 'prog-on-topic' || scenarioId === 'prog-consent-off' || scenarioId === 'prog-provider-down' || scenarioId === 'prog-thin') {
+          const resSub = await executeStep({
+            name: `Submit stage (${scenarioId})`,
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': `${scenarioId}-k1` },
+            body: { gateId: 'beast-01', questId: 'beast-01-day-1', submission: goodSub, durationMinutes: 25 },
+            expectedStatus: 200,
+            baseUrl: progBase,
+            steps,
+          })
+          if (scenarioId === 'prog-provider-down' && resSub.responseData?.semanticStatus !== 'SEMANTIC_PROVIDER_UNAVAILABLE') {
+            resSub.stepObj.status = 'FAIL'
+            resSub.stepObj.details = `Expected SEMANTIC_PROVIDER_UNAVAILABLE, got ${resSub.responseData?.semanticStatus}`
+          }
+          if (scenarioId === 'prog-consent-off' && resSub.responseData?.semanticStatus !== 'SEMANTIC_CONSENT_OFF') {
+            resSub.stepObj.status = 'FAIL'
+            resSub.stepObj.details = `Expected SEMANTIC_CONSENT_OFF, got ${resSub.responseData?.semanticStatus}`
+          }
+        } else if (scenarioId === 'prog-off-topic' || scenarioId === 'prog-injection') {
+          const resSub = await executeStep({
+            name: `Submit ${scenarioId} -> needs-revision (0 reward)`,
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': `${scenarioId}-k1` },
+            body: { gateId: 'beast-01', questId: 'beast-01-day-1', submission: goodSub, durationMinutes: 25 },
+            expectedStatus: 422,
+            baseUrl: progBase,
+            steps,
+          })
+          if ((resSub.responseData?.rewards?.xp || 0) !== 0) {
+            resSub.stepObj.status = 'FAIL'
+            resSub.stepObj.details = 'Expected 0 XP reward on needs-revision'
+          }
+        } else if (scenarioId === 'prog-copy-paste') {
+          await executeStep({
+            name: 'Submit copy-paste duplicate fields -> 422',
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': 'prog-copy-k1' },
+            body: {
+              gateId: 'beast-01',
+              questId: 'beast-01-day-1',
+              submission: {
+                situation: 'I focused on my work at the desk without checking my phone.',
+                action: 'I focused on my work at the desk without checking my phone.',
+                reflection: 'I focused on my work at the desk without checking my phone.',
+              },
+              durationMinutes: 25,
+            },
+            expectedStatus: 422,
+            baseUrl: progBase,
+            steps,
+          })
+        } else if (scenarioId === 'prog-empty') {
+          await executeStep({
+            name: 'Submit empty reflection -> 422',
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': 'prog-empty-k1' },
+            body: { gateId: 'beast-01', questId: 'beast-01-day-1', submission: {}, durationMinutes: 25 },
+            expectedStatus: 422,
+            baseUrl: progBase,
+            steps,
+          })
+        } else if (scenarioId === 'prog-very-long') {
+          await executeStep({
+            name: 'Submit very long reflection (accepted & bounded)',
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': 'prog-long-k1' },
+            body: {
+              gateId: 'beast-01',
+              questId: 'beast-01-day-1',
+              submission: {
+                situation: 'At my desk this morning. ' + 'Focusing carefully on the task. '.repeat(25),
+                action: 'I placed the phone in another room and held deep focus. ' + 'Kept attention steady. '.repeat(25),
+                reflection: 'Removing triggers stopped distraction. ' + 'Next time I will silence alerts first. '.repeat(25),
+              },
+              durationMinutes: 25,
+            },
+            expectedStatus: 200,
+            baseUrl: progBase,
+            steps,
+          })
+        } else if (scenarioId === 'prog-replay') {
+          await executeStep({
+            name: 'Initial stage submission -> 200',
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': 'prog-replay-k1' },
+            body: { gateId: 'beast-01', questId: 'beast-01-day-1', submission: goodSub, durationMinutes: 25 },
+            expectedStatus: 200,
+            baseUrl: progBase,
+            steps,
+          })
+          const rep = await executeStep({
+            name: 'Replay same Idempotency-Key -> 200 replay',
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': 'prog-replay-k1' },
+            body: { gateId: 'beast-01', questId: 'beast-01-day-1', submission: goodSub, durationMinutes: 25 },
+            expectedStatus: 200,
+            baseUrl: progBase,
+            steps,
+          })
+          if (!rep.responseData?.idempotentReplay) {
+            rep.stepObj.status = 'FAIL'
+            rep.stepObj.details = 'Expected idempotentReplay: true'
+          }
+        } else if (scenarioId === 'prog-idempotency-conflict') {
+          await executeStep({
+            name: 'Initial stage submission -> 200',
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': 'prog-conf-k1' },
+            body: { gateId: 'beast-01', questId: 'beast-01-day-1', submission: goodSub, durationMinutes: 25 },
+            expectedStatus: 200,
+            baseUrl: progBase,
+            steps,
+          })
+          await executeStep({
+            name: 'Same key with different body -> 409 idempotency-conflict',
+            method: 'POST',
+            path: '/api/progression/stage-submissions',
+            headers: { authorization: `Bearer ${tok}`, 'idempotency-key': 'prog-conf-k1' },
+            body: { gateId: 'beast-01', questId: 'beast-01-day-2', submission: goodSub, durationMinutes: 25 },
+            expectedStatus: 409,
+            baseUrl: progBase,
+            steps,
+          })
+        }
+      } finally {
+        try { progSrv.close() } catch {}
+        try { progDb.close() } catch {}
+      }
     } else {
       steps.push({
         name: 'Unknown scenario',

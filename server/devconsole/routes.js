@@ -288,6 +288,18 @@ export async function handleDevConsoleRoute({
       ? db.prepare('select id, user_id, gate_id, quest_id, status, deadline_at, completed_at, created_at from commitments where user_id=? order by created_at desc').all(userId)
       : db.prepare('select id, user_id, gate_id, quest_id, status, deadline_at, completed_at, created_at from commitments order by created_at desc').all()
 
+    const rewardLedgerQuery = userId
+      ? db.prepare('select id, user_id, submission_id, entry_type, gate_id, quest_id, xp, cp, ap, mp, sp, created_at from reward_ledger where user_id=? order by created_at desc limit 100').all(userId)
+      : db.prepare('select id, user_id, submission_id, entry_type, gate_id, quest_id, xp, cp, ap, mp, sp, created_at from reward_ledger order by created_at desc limit 100').all()
+
+    const stageEvaluationsQuery = userId
+      ? db.prepare('select id, user_id, gate_id, quest_id, attempt_state, decision, alg01_score, alg01_confidence, alg13_category, alg13_quality_mul, semantic_status, reason_codes_json, created_at from stage_evaluations where user_id=? order by created_at desc limit 100').all(userId)
+      : db.prepare('select id, user_id, gate_id, quest_id, attempt_state, decision, alg01_score, alg01_confidence, alg13_category, alg13_quality_mul, semantic_status, reason_codes_json, created_at from stage_evaluations order by created_at desc limit 100').all()
+
+    const progIdemQuery = userId
+      ? db.prepare('select user_id, idempotency_key, operation, response_status, created_at from progression_idempotency where user_id=? order by created_at desc limit 100').all(userId)
+      : db.prepare('select user_id, idempotency_key, operation, response_status, created_at from progression_idempotency order by created_at desc limit 100').all()
+
     return send(res, 200, {
       events: eventsQuery.map((e) => {
         let meta = null
@@ -304,6 +316,12 @@ export async function handleDevConsoleRoute({
       }),
       usage: usageQuery,
       commitments: commitmentsQuery,
+      rewardLedger: rewardLedgerQuery,
+      stageEvaluations: stageEvaluationsQuery.map((s) => ({
+        ...s,
+        reasonCodes: (() => { try { return JSON.parse(s.reason_codes_json || '[]') } catch { return [] } })(),
+      })),
+      progressionIdempotency: progIdemQuery,
     })
   }
 

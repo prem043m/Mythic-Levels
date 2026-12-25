@@ -1,5 +1,6 @@
-import { validateLoadedState } from '@/services/progression/engine'
+import { createInitialState, validateLoadedState } from '@/services/progression/engine'
 import { asClock } from '../../platform/clock.js'
+import { isServerProgressionEnabled, SERVER_OWNED_PLAYER_FIELDS } from '../progression/service.js'
 
 export async function handleSaveRoute({
   req,
@@ -8,6 +9,7 @@ export async function handleSaveRoute({
   user,
   db,
   clock,
+  env = process.env,
   readJson,
   send,
 }) {
@@ -30,18 +32,37 @@ export async function handleSaveRoute({
     const clk = asClock(clock)
     const at = clk.iso()
     const dev = typeof deviceId === 'string' ? deviceId.slice(0, 64) : null
-    const row = db.prepare('select revision, updated_at, device_id from saves where user_id=?').get(user.userId)
+    const row = db.prepare('select state, revision, updated_at, device_id from saves where user_id=?').get(user.userId)
+
+    let stateToStore = state
+    let ignoredServerOwnedFields = false
+    if (isServerProgressionEnabled(env)) {
+      ignoredServerOwnedFields = true
+      const base = row?.state ? JSON.parse(row.state) : createInitialState({ name: 'Seeker' })
+      const nextPlayer = { ...(state.player || {}) }
+      for (const field of SERVER_OWNED_PLAYER_FIELDS) {
+        if (base.player && Object.prototype.hasOwnProperty.call(base.player, field)) {
+          nextPlayer[field] = base.player[field]
+        }
+      }
+      stateToStore = {
+        ...state,
+        player: nextPlayer,
+        progress: base.progress,
+      }
+    }
+
     let changed
 
     if (!row) {
       changed = db.prepare('insert into saves(user_id,state,updated_at,revision,device_id) values(?,?,?,1,?) on conflict(user_id) do nothing')
-        .run(user.userId, JSON.stringify(state), at, dev).changes
+        .run(user.userId, JSON.stringify(stateToStore), at, dev).changes
     } else if (force) {
       changed = db.prepare('update saves set state=?, updated_at=?, revision=revision+1, device_id=? where user_id=?')
-        .run(JSON.stringify(state), at, dev, user.userId).changes
+        .run(JSON.stringify(stateToStore), at, dev, user.userId).changes
     } else {
       changed = db.prepare('update saves set state=?, updated_at=?, revision=revision+1, device_id=? where user_id=? and revision=?')
-        .run(JSON.stringify(state), at, dev, user.userId, baseRevision).changes
+        .run(JSON.stringify(stateToStore), at, dev, user.userId, baseRevision).changes
     }
 
     if (!changed) {
@@ -50,7 +71,7 @@ export async function handleSaveRoute({
     }
 
     const cur = db.prepare('select revision from saves where user_id=?').get(user.userId)
-    return send(res, 200, { ok: true, updatedAt: at, revision: cur.revision })
+    return send(res, 200, { ok: true, updatedAt: at, revision: cur.revision, ...(ignoredServerOwnedFields ? { ignoredServerOwnedFields: true } : {}) })
   }
 
   return false

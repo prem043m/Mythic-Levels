@@ -13,6 +13,7 @@ import { handleCommitmentRoute } from './modules/commitments/routes.js'
 import { handleSemanticRoute } from './modules/semantic/routes.js'
 import { handleCoachRoute } from './modules/coach/routes.js'
 import { handleSettingsRoute } from './modules/settings/routes.js'
+import { handleProgressionRoute } from './modules/progression/routes.js'
 import { handleDevConsoleRoute, isDevConsoleEnabled } from './devconsole/routes.js'
 import { getDevDb } from './devconsole/devDb.js'
 import { send } from './http/envelope.js'
@@ -66,6 +67,8 @@ const API_INDEX = {
     { method: 'GET', path: '/api/semantic/status', access: 'public', description: 'Check semantic provider configuration status.' },
     { method: 'POST', path: '/api/semantic-advisory', access: 'bearer', description: 'Get non-binding advisory semantic feedback.' },
     { method: 'POST', path: '/api/semantic-analysis', access: 'verified-bearer', description: 'Developer-only semantic evaluation lab.' },
+    { method: 'GET', path: '/api/progression/today', access: 'bearer', description: 'Get server-owned daily progression summary.' },
+    { method: 'POST', path: '/api/progression/stage-submissions', access: 'bearer', description: 'Submit a stage attempt to server-owned progression.' },
   ],
 }
 
@@ -245,6 +248,7 @@ export function createApp({
   commitmentClock = customClock || (() => new Date()),
   commitmentRateLimits = DEFAULT_COMMITMENT_RATE_LIMITS,
   coachProvider: injectedCoachProvider = null,
+  progressionApprovalOverride = false,
 } = {}) {
   if (process.env.NODE_ENV === 'production') assertEmailConfig()
   sessionTtlSeconds = resolveSessionTtlSeconds(sessionTtlSeconds)
@@ -418,10 +422,25 @@ export function createApp({
         user,
         db: activeDb,
         clock: commitmentClock,
+        env: semanticLabEnv,
         readJson,
         send,
       })
       if (saveHandled !== false) return
+      const progressionHandled = await handleProgressionRoute({
+        req,
+        res,
+        route,
+        user,
+        db: activeDb,
+        clock: commitmentClock,
+        env: semanticLabEnv,
+        getSemanticProvider,
+        approvalOverride: progressionApprovalOverride,
+        readJson,
+        send,
+      })
+      if (progressionHandled !== false) return
       const settingsHandled = await handleSettingsRoute({
         req,
         res,

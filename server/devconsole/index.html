@@ -402,6 +402,52 @@
             </table>
           </div>
         </div>
+
+        <!-- Progression Reward Ledger & Evaluations (Vertical Slice V1) -->
+        <div class="space-y-2 pt-4 border-t border-gray-800">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-emerald-300 font-mono">Progression Reward Ledger (Append-Only)</h3>
+          <div class="overflow-x-auto border border-gray-800 rounded-lg">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-gray-950 text-gray-400 font-mono">
+                <tr>
+                  <th class="p-2.5">Entry Type</th>
+                  <th class="p-2.5">User ID</th>
+                  <th class="p-2.5">Gate / Quest</th>
+                  <th class="p-2.5">XP</th>
+                  <th class="p-2.5">CP</th>
+                  <th class="p-2.5">AP</th>
+                  <th class="p-2.5">Created At</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-progression-body" class="divide-y divide-gray-800/60 font-mono">
+                <tr><td colspan="7" class="p-4 text-center text-gray-500">Loading progression ledger...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Stage Evaluations (Scores & Codes Only, Zero Text) -->
+        <div class="space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-purple-300 font-mono">Stage Evaluations (Scores & Codes Only)</h3>
+          <div class="overflow-x-auto border border-gray-800 rounded-lg">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-gray-950 text-gray-400 font-mono">
+                <tr>
+                  <th class="p-2.5">Quest ID</th>
+                  <th class="p-2.5">State</th>
+                  <th class="p-2.5">Decision</th>
+                  <th class="p-2.5">ALG-01</th>
+                  <th class="p-2.5">ALG-13</th>
+                  <th class="p-2.5">Semantic Status</th>
+                  <th class="p-2.5">Created At</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-evaluations-body" class="divide-y divide-gray-800/60 font-mono">
+                <tr><td colspan="7" class="p-4 text-center text-gray-500">Loading stage evaluations...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -558,6 +604,17 @@
       { id: 'advisory-daily-cap', title: 'Advisory Daily User Cap', desc: 'Exceeding 20 daily checks returns 429 with Retry-After: 3600' },
       { id: 'verify-link', title: 'Email Verification via Link', desc: 'Register with email -> Read token from dev transport -> /api/auth/verify -> Confirm verified' },
       { id: 'verify-otp', title: 'Email Verification via OTP', desc: 'Read code -> Wrong code (400) -> Expired code (400) -> Attempts limit (429) -> Resend cooldown (429) -> Verify' },
+      { id: 'prog-on-topic', title: 'Progression: On-Topic', desc: 'Stage submission accepted and rewards paid (XP/CP/AP)' },
+      { id: 'prog-off-topic', title: 'Progression: Off-Topic', desc: 'Semantic judge marks off-topic -> needs-revision with 0 reward' },
+      { id: 'prog-thin', title: 'Progression: Thin', desc: 'Thin semantic category -> 0.8x qualityMul' },
+      { id: 'prog-copy-paste', title: 'Progression: Copy-Paste', desc: 'Duplicate fields rejected -> needs-revision (422)' },
+      { id: 'prog-injection', title: 'Progression: Injection', desc: 'Injection category -> needs-revision with 0 reward' },
+      { id: 'prog-empty', title: 'Progression: Empty', desc: 'Empty submission rejected -> 422' },
+      { id: 'prog-very-long', title: 'Progression: Very Long', desc: 'Long valid submission accepted cleanly' },
+      { id: 'prog-replay', title: 'Progression: Idempotent Replay', desc: 'Same Idempotency-Key returns same result without double reward' },
+      { id: 'prog-idempotency-conflict', title: 'Progression: Idempotency Conflict', desc: 'Same key with different body returns 409 idempotency-conflict' },
+      { id: 'prog-consent-off', title: 'Progression: Consent Off', desc: 'Semantic consent off skips Gemini and pays ALG-01 rewards' },
+      { id: 'prog-provider-down', title: 'Progression: Provider Down', desc: 'Semantic provider error falls back to ALG-01 rewards with status code' },
       { id: 'negative-control-failure', title: 'Control: a failing step must show FAIL', desc: 'Validates that a failing scenario step correctly catches and displays FAIL', isControl: true }
     ];
 
@@ -1382,6 +1439,44 @@
           `).join('');
         } else {
           usageBody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-gray-500">No usage counter records found.</td></tr>';
+        }
+
+        const progBody = document.getElementById('ledger-progression-body');
+        if (progBody) {
+          if (d.rewardLedger && d.rewardLedger.length > 0) {
+            progBody.innerHTML = d.rewardLedger.map(r => `
+              <tr class="hover:bg-gray-900/50">
+                <td class="p-2.5"><span class="px-1.5 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 font-bold">${r.entry_type}</span></td>
+                <td class="p-2.5 text-gray-400">${r.user_id}</td>
+                <td class="p-2.5 text-gray-300">${r.quest_id || r.gate_id || '-'}</td>
+                <td class="p-2.5 text-amber-300 font-bold">${r.xp}</td>
+                <td class="p-2.5 text-blue-300">${r.cp}</td>
+                <td class="p-2.5 text-purple-300">${r.ap}</td>
+                <td class="p-2.5 text-gray-500">${r.created_at}</td>
+              </tr>
+            `).join('');
+          } else {
+            progBody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-gray-500">No progression reward ledger entries yet.</td></tr>';
+          }
+        }
+
+        const evalBody = document.getElementById('ledger-evaluations-body');
+        if (evalBody) {
+          if (d.stageEvaluations && d.stageEvaluations.length > 0) {
+            evalBody.innerHTML = d.stageEvaluations.map(ev => `
+              <tr class="hover:bg-gray-900/50">
+                <td class="p-2.5 text-gray-300">${ev.quest_id}</td>
+                <td class="p-2.5 text-gray-400">${ev.attempt_state}</td>
+                <td class="p-2.5 text-amber-300 font-bold">${ev.decision}</td>
+                <td class="p-2.5 text-gray-300">${ev.alg01_score ?? '-'}</td>
+                <td class="p-2.5 text-gray-300">${ev.alg13_category || '-'} (${ev.alg13_quality_mul ?? '-'})</td>
+                <td class="p-2.5 text-blue-300">${ev.semantic_status || '-'}</td>
+                <td class="p-2.5 text-gray-500">${ev.created_at}</td>
+              </tr>
+            `).join('');
+          } else {
+            evalBody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-gray-500">No stage evaluations recorded yet.</td></tr>';
+          }
         }
       } catch (err) {
         document.getElementById('ledger-events-body').innerHTML = '<tr><td colspan="6" class="p-4 text-center text-rose-400">Failed to load ledger.</td></tr>';

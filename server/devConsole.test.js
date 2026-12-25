@@ -295,7 +295,7 @@ test('PROOF[P-DEV-09] explorer route count equals GET /api manifest count (with 
     const resPublic = await fetch(`${srv.base}/api`)
     assert.equal(resPublic.status, 200)
     const publicManifest = await resPublic.json()
-    assert.equal(publicManifest.endpoints.length, 25, 'Public manifest must contain exactly 25 endpoints')
+    assert.equal(publicManifest.endpoints.length, 27, 'Public manifest must contain exactly 27 endpoints')
 
     // 2. Dev console manifest used by Endpoint Explorer
     const resDev = await fetch(`${srv.base}/__dev/api/manifest`)
@@ -304,7 +304,7 @@ test('PROOF[P-DEV-09] explorer route count equals GET /api manifest count (with 
 
     // 3. Explorer route count equals manifest count
     assert.equal(devManifest.endpoints.length, publicManifest.endpoints.length, 'Explorer route count must match public manifest count')
-    assert.equal(devManifest.endpoints.length, 25)
+    assert.equal(devManifest.endpoints.length, 27)
 
     // Check that every single public endpoint is present in the explorer
     const devRoutes = new Set(devManifest.endpoints.map((e) => `${e.method} ${e.path}`))
@@ -449,17 +449,18 @@ test('WP-B4: semantic lab evaluates evidence side-by-side with keyword fallback 
     assert.equal(dataOff.semanticJudge.qualityMul, 0)
     assert.equal(dataOff.semanticJudge.xp, 0)
 
-    // 3. Run full 52-fixture golden set
+    // 3. Run full 64-fixture golden set
     const resGold = await fetch(`${srv.base}/__dev/api/semantic-lab/golden-set`, {
       method: 'POST',
     })
     assert.equal(resGold.status, 200)
     const dataGold = await resGold.json()
     assert.equal(dataGold.status, 'PASS')
-    assert.equal(dataGold.total, 52)
-    assert.equal(dataGold.passed, 52)
+    assert.equal(dataGold.total, 64)
+    assert.equal(dataGold.passed, 64)
     assert.equal(dataGold.failed, 0)
     assert.equal(dataGold.categories.strong, 12)
+    assert.equal(dataGold.categories.adequate, 12)
     assert.equal(dataGold.categories['off-topic'], 10)
     assert.equal(dataGold.categories.thin, 10)
     assert.equal(dataGold.categories['copy-paste'], 10)
