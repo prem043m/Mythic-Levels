@@ -21,6 +21,15 @@ const ERR = {
   'stage-locked': 'Finish the previous stage first.',
   'daily-stage-limit': `You have already completed ${GMP.maxStagesPerDay} stages today. The next one opens tomorrow.`,
   'locked-gate': 'This Gate is still locked.',
+  'already-complete': 'This stage is already complete.',
+  'missing-quest': 'This stage could not be found.',
+  'invalid-idempotency-key': 'Could not verify this submission key. Please try again.',
+  'idempotency-conflict': 'A different submission already used this key. Please refresh and try again.',
+  'needs-revision': 'Almost there. This needs a little more detail before it can be accepted.',
+  'not-accepted': 'Almost there. This needs a little more detail before it can be accepted.',
+  'network-error': 'Could not reach the server. Your draft is saved — please try again.',
+  unauthorized: 'Please sign in again to submit this stage.',
+  'server-error': 'The server could not complete this submission. Your draft is saved — please try again.',
 }
 const DIM = [['practice', 'Practice'], ['consistency', 'Consistency'], ['reflection', 'Reflection'], ['application', 'Application'], ['finalTrial', 'Final ritual']]
 const BADGE = { sealed: ['Sealed as self-reported · rewards held back', 'text-muted'], accepted: ['Evidence accepted', 'text-cosmic'], 'needs-revision': ['Needs revision', 'text-ember'], none: ['No reflection', 'text-muted'] }
@@ -48,7 +57,7 @@ function Verdict({ v, attempts }) {
 }
 
 function Stage({ gate, day, rec, ev, available, limitReached }) {
-  const { game, complete, revise, seal } = useGameStore()
+  const { game, complete, revise, seal, serverProgression, submitStageViaServer } = useGameStore()
   const protocol = useMemo(() => protocolFor(day), [day])
   const draft = rec.drafts?.[day.day]
   const [open, setOpen] = useState(Boolean(draft))
@@ -57,14 +66,39 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
   const [attempts, setAttempts] = useState(draft?.attempts || 0)
   const [text, setText] = useState('')
   const [err, setErr] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [attemptKey, setAttemptKey] = useState(() => `stage:${day.id}:${crypto.randomUUID()}`)
   const [advisory, setAdvisory] = useState({ status: 'idle' })
   const entry = rec.days[day.day]
   const done = Boolean(entry?.completedAt)
   const others = gate.days.filter((d) => d.day !== day.day).map((d) => rec.days[d.day]?.reflection || '')
   const narrative = narrativeOf(fields)
   const setField = (id, v) => setFields((p) => ({ ...p, [id]: v }))
-  const submit = () => {
+  const submit = async () => {
+    if (submitting) return
     setErr(null)
+    if (serverProgression) {
+      setSubmitting(true)
+      try {
+        const res = await submitStageViaServer(gate.id, day.id, fields, day.durationMinutes, attemptKey)
+        if (res.ok) {
+          setOpen(false)
+          setVerdict(null)
+          setAttemptKey(`stage:${day.id}:${crypto.randomUUID()}`)
+          return
+        }
+        if (res.error === 'needs-revision' || res.error === 'not-accepted') {
+          if (res.evaluation) setVerdict(res.evaluation)
+          else setErr(ERR['needs-revision'])
+          setAttempts((n) => n + 1)
+          return
+        }
+        setErr(ERR[res.error] || ERR['server-error'])
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
     const res = complete(gate.id, day.id, { submission: fields }, day.durationMinutes)
     if (res.ok) {
       setOpen(false)
@@ -139,7 +173,7 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
                   )}
                   <p className="text-xs text-muted">Confirm only once you have really done it. Your account is self-reported: it is checked for clarity and detail, not proven.</p>
                   {err && <p role="alert" className="text-ember text-sm">{err}</p>}
-                  <div className="flex gap-2"><Btn onClick={submit} disabled={!narrative.trim()}>I did it — check and seal this stage</Btn><Btn variant="ghost" onClick={() => setOpen(false)}>Not yet</Btn></div>
+                  <div className="flex gap-2"><Btn onClick={submit} disabled={!narrative.trim() || submitting}>I did it — check and seal this stage</Btn><Btn variant="ghost" onClick={() => setOpen(false)}>Not yet</Btn></div>
                 </div>
               )}
           </>

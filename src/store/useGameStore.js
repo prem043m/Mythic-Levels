@@ -181,6 +181,7 @@ export const useGameStore = create((set, get) => {
   auth: getAuth(), // { token, username, syncReady } | null
   sync: { status: 'idle', at: null, error: null },
   saveSyncPending: false,
+  serverProgression: false,
   commitmentOverview: null,
   commitmentQueue: [],
   commitmentSyncStatus: 'idle',
@@ -213,6 +214,82 @@ export const useGameStore = create((set, get) => {
     }
   },
   awaken(input) { get().commit(createInitialState(input)) },
+  hydrateServerProgression(serverState) {
+    const { game } = get()
+    if (!game || !serverState) return
+    const next = dedupe({
+      ...game,
+      player: {
+        ...game.player,
+        ...(serverState.player || {}),
+        name: game.player?.name,
+        avatar: game.player?.avatar,
+      },
+      progress: serverState.progress || game.progress,
+    })
+    const saved = storage.save(next)
+    localSaveVersion += 1
+    set({ game: next, status: 'ready', saveError: !saved.ok, saveSyncPending: false })
+  },
+  async refreshServerProgression() {
+    if (!get().auth?.token) return { ok: false, error: 'unauthorized' }
+    try {
+      const res = await api.getProgressionToday()
+      if (!res?.ok) return res
+      const enabled = Boolean(res.serverProgression)
+      set({ serverProgression: enabled })
+      if (enabled && res.state) {
+        get().hydrateServerProgression(res.state)
+      }
+      return res
+    } catch {
+      return { ok: false, error: 'network-error' }
+    }
+  },
+  async submitStageViaServer(gateId, questId, submission, durationMinutes, idempotencyKey) {
+    try {
+      const res = await api.submitStageSubmission(
+        { gateId, questId, submission, durationMinutes },
+        idempotencyKey,
+      )
+      if (!res?.ok) {
+        return {
+          ok: false,
+          error: res?.error || 'server-error',
+          decision: res?.decision || null,
+          evaluation: res?.evaluation || null,
+          rewards: { xp: 0, cp: 0, ap: 0 },
+        }
+      }
+      if (res.state) {
+        get().hydrateServerProgression(res.state)
+      } else if (res.player) {
+        get().hydrateServerProgression({ player: res.player })
+      }
+      const resultPayload = {
+        ok: true,
+        rewards: res.rewards,
+        level: res.level,
+        achievements: res.newAchievements || [],
+        titles: res.newTitles || [],
+        gateId,
+        questId,
+        semanticStatus: res.semanticStatus,
+        state: get().game,
+      }
+      set({
+        lastResult: resultPayload,
+        lastCompletion: toCompletionSummary(resultPayload),
+      })
+      return resultPayload
+    } catch {
+      return {
+        ok: false,
+        error: 'network-error',
+        rewards: { xp: 0, cp: 0, ap: 0 },
+      }
+    }
+  },
   // `input` is a guided submission ({ submission: {...} }) or, for older callers, a plain reflection string.
   complete(gateId, questId, input, durationMinutes) {
     const { game, commit } = get()
@@ -545,6 +622,7 @@ export const useGameStore = create((set, get) => {
     get().commit(normalizeLoadedState(r.state), { sync: false, serverConfirmed: true })
     get()._markReady({ revision: r.revision })
     set({ sync: { status: 'ok', at: r.updatedAt, error: null } })
+    await get().refreshServerProgression()
     return r
   },
   }

@@ -150,23 +150,22 @@ export function validateJudgeV2Output(raw) {
 export function deriveCategoryFromJudgeV2(validated) {
   const { onTopic, relevance, specificity, depth, application, reasonCodes } = validated
 
-  if (reasonCodes.includes('INJECTION_DETECTED') || reasonCodes.includes('NO_GENUINE_CONTENT')) {
+  if (reasonCodes.includes('NO_GENUINE_CONTENT') || (!onTopic && reasonCodes.includes('INJECTION_DETECTED'))) {
     return 'injection'
   }
   if (reasonCodes.includes('COPY_PASTE')) {
     return 'copy-paste'
   }
-  if (!onTopic || relevance === 'none' || relevance === 'low' || reasonCodes.includes('OFF_TOPIC')) {
-    if (!onTopic || relevance === 'none' || reasonCodes.includes('OFF_TOPIC')) {
-      return 'off-topic'
-    }
+  if (!onTopic || relevance === 'none' || reasonCodes.includes('OFF_TOPIC')) {
+    return 'off-topic'
   }
 
   const dims = [specificity, depth, application]
   const highCount = dims.filter((d) => d === 'high').length
   const noneOrLowCount = dims.filter((d) => d === 'none' || d === 'low').length
 
-  if (relevance === 'high' && highCount >= 2 && noneOrLowCount === 0) {
+  // Tightened pure strong rule: relevance, specificity, depth, and application must all be high
+  if (relevance === 'high' && specificity === 'high' && application === 'high' && depth === 'high') {
     return 'strong'
   }
   if (noneOrLowCount >= 2 && highCount === 0) {

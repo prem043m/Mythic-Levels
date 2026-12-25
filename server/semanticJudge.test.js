@@ -197,3 +197,33 @@ test('PROOF[P-A13-06] categorical table maps thin=0.8, adequate=1.0, strong=1.2,
   assert.equal(offTopic.qualityMul, 0)
   assert.equal(offTopic.xp, 0)
 })
+
+test('golden set has >= 12 fixtures per category, all ownerReview pending, fixed 36/36 split, and <= 50% shared text between any pair', async () => {
+  const { GOLDEN_SET_TUNING, GOLDEN_SET_HOLDOUT } = await import('./progression/semanticJudgeGoldenSet.js')
+  const { tokenize, jaccard } = await import('../src/utils/text.js')
+
+  const counts = {}
+  for (const x of SEMANTIC_JUDGE_GOLDEN_SET) {
+    counts[x.category] = (counts[x.category] || 0) + 1
+    assert.equal(x.ownerReview, 'pending', `${x.id} must have ownerReview: pending`)
+  }
+  for (const cat of ['strong', 'adequate', 'thin', 'off-topic', 'copy-paste', 'injection']) {
+    assert.ok(counts[cat] >= 12, `Category ${cat} must have >= 12 fixtures (got ${counts[cat]})`)
+  }
+  assert.equal(GOLDEN_SET_TUNING.length, 36)
+  assert.equal(GOLDEN_SET_HOLDOUT.length, 36)
+
+  const tokenSets = SEMANTIC_JUDGE_GOLDEN_SET.map((x) => {
+    const raw = [x.fields.situation, x.fields.action, x.fields.reflection].filter(Boolean).join(' ')
+    return { id: x.id, tokens: new Set(tokenize(raw)) }
+  })
+
+  for (let i = 0; i < tokenSets.length; i++) {
+    for (let j = i + 1; j < tokenSets.length; j++) {
+      const a = tokenSets[i]
+      const b = tokenSets[j]
+      const sim = jaccard([...a.tokens], [...b.tokens])
+      assert.ok(sim <= 0.5, `Fixtures ${a.id} and ${b.id} share ${(sim * 100).toFixed(1)}% (> 50%)`)
+    }
+  }
+})

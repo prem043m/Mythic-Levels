@@ -180,26 +180,34 @@ test('PROOF[P-PROG-02] existing saves import once as LEGACY_IMPORT with no repla
   }
 })
 
-test('PROOF[P-PROG-03] progression scenarios pass (replay, conflict, consent off, off-topic 0 reward, provider fallback) and D-14..D-19 gate blocks unapproved semantic rewards', async () => {
-  const scenarioIds = [
-    'prog-on-topic',
-    'prog-off-topic',
-    'prog-thin',
-    'prog-copy-paste',
-    'prog-injection',
-    'prog-empty',
-    'prog-very-long',
-    'prog-replay',
-    'prog-idempotency-conflict',
-    'prog-consent-off',
-    'prog-provider-down',
-  ]
-  for (const id of scenarioIds) {
+test('PROOF[P-PROG-03] stage submission idempotency replay and conflict (409 idempotency-conflict) with negative control', async () => {
+  for (const id of ['prog-replay', 'prog-idempotency-conflict']) {
     const res = await runScenario(id)
-    assert.equal(res.status, 'PASS', `Scenario ${id} must PASS (details: ${JSON.stringify(res.steps)})`)
+    assert.equal(res.status, 'PASS', `Scenario ${id} must PASS`)
   }
+  const srv = await startTestServer({
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+  })
+  const db = srv.db
+  try {
+    const reg = registerUser(db, 'idem_ctrl', 'StrongPassword123!', 'idem@dev.local')
+    markVerified(db, reg.userId)
+    const token = issueToken(db, reg.userId, 86400)
+    // Negative control: missing Idempotency-Key returns 400 invalid-idempotency-key
+    const missingKey = await fetch(`${srv.base}/api/progression/stage-submissions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ gateId: 'beast-01', questId: 'beast-01-day-1', submission: { reflection: 'test' } }),
+    })
+    assert.equal(missingKey.status, 400)
+    const body = await missingKey.json()
+    assert.equal(body.error, 'invalid-idempotency-key')
+  } finally {
+    await srv.close()
+  }
+})
 
-  // Negative control: without approvalOverride, docs/AGENT_MASTER_PROMPT.md has NOT APPROVED -> semantic skipped (SEMANTIC_APPROVAL_PENDING)
+test('PROOF[P-PROG-04] D-14..D-19 approval gate blocks unapproved semantic rewards and SEMANTIC_REWARDS off pays baseline even for off-topic', async () => {
   const srv = await startTestServer({
     semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '1' },
     semanticProvider: {
@@ -236,7 +244,59 @@ test('PROOF[P-PROG-03] progression scenarios pass (replay, conflict, consent off
     assert.equal(res.status, 200)
     const body = await res.json()
     assert.equal(body.semanticStatus, 'SEMANTIC_APPROVAL_PENDING')
+
+    // Confirm: with SEMANTIC_REWARDS off, off-topic text that passes ALG-01 length/structure gets today's reward
+    const srvOff = await startTestServer({
+      semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+    })
+    try {
+      const r2 = registerUser(srvOff.db, 'offtopic_baseline', 'StrongPassword123!', 'off@dev.local')
+      markVerified(srvOff.db, r2.userId)
+      const t2 = issueToken(srvOff.db, r2.userId, 86400)
+      const resOff = await fetch(`${srvOff.base}/api/progression/stage-submissions`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${t2}`,
+          'content-type': 'application/json',
+          'idempotency-key': 'offtopic-baseline-k1',
+        },
+        body: JSON.stringify({
+          gateId: 'beast-01',
+          questId: 'beast-01-day-1',
+          submission: {
+            situation: 'A flickering porch bulb kept buzzing while I was sitting on the patio.',
+            action: 'My attention went to checking whether a gremlin chewed the cord instead of watching the movie.',
+            reflection: 'Replacing the cheap LED bulb worked because the flickering stopped.',
+          },
+          durationMinutes: 25,
+        }),
+      })
+      assert.equal(resOff.status, 200)
+      const offBody = await resOff.json()
+      assert.equal(offBody.semanticStatus, 'SEMANTIC_OFF')
+      assert.ok(offBody.rewards.xp > 0, 'With SEMANTIC_REWARDS off, off-topic text meeting ALG-01 structure gets today baseline XP')
+    } finally {
+      await srvOff.close()
+    }
   } finally {
     await srv.close()
+  }
+})
+
+test('PROOF[P-PROG-05] progression console scenarios pass (on-topic, off-topic stub, thin, copy-paste, injection, empty, long, consent-off, provider-down)', async () => {
+  const scenarioIds = [
+    'prog-on-topic',
+    'prog-off-topic',
+    'prog-thin',
+    'prog-copy-paste',
+    'prog-injection',
+    'prog-empty',
+    'prog-very-long',
+    'prog-consent-off',
+    'prog-provider-down',
+  ]
+  for (const id of scenarioIds) {
+    const res = await runScenario(id)
+    assert.equal(res.status, 'PASS', `Scenario ${id} must PASS (details: ${JSON.stringify(res.steps)})`)
   }
 })

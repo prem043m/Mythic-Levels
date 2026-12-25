@@ -188,6 +188,9 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     completedTodayCount,
     dailyStageLimit: 1,
     nextStage: nextStage ? { id: nextStage.id, day: nextStage.day, title: nextStage.title } : null,
+    ...(isServerProgressionEnabled(env)
+      ? { state: { player: state.player, progress: state.progress } }
+      : {}),
   }
 }
 
@@ -454,6 +457,9 @@ export async function submitStageServer({
     alg13Category,
     alg13QualityMul,
     semanticStatus,
+    ...(isServerProgressionEnabled(env)
+      ? { state: { player: finalState.player, progress: finalState.progress } }
+      : {}),
   }
 
   db.exec('begin immediate')

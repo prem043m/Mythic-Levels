@@ -449,22 +449,22 @@ test('WP-B4: semantic lab evaluates evidence side-by-side with keyword fallback 
     assert.equal(dataOff.semanticJudge.qualityMul, 0)
     assert.equal(dataOff.semanticJudge.xp, 0)
 
-    // 3. Run full 64-fixture golden set
+    // 3. Run full 72-fixture golden set
     const resGold = await fetch(`${srv.base}/__dev/api/semantic-lab/golden-set`, {
       method: 'POST',
     })
     assert.equal(resGold.status, 200)
     const dataGold = await resGold.json()
     assert.equal(dataGold.status, 'PASS')
-    assert.equal(dataGold.total, 64)
-    assert.equal(dataGold.passed, 64)
+    assert.equal(dataGold.total, 72)
+    assert.equal(dataGold.passed, 72)
     assert.equal(dataGold.failed, 0)
     assert.equal(dataGold.categories.strong, 12)
     assert.equal(dataGold.categories.adequate, 12)
-    assert.equal(dataGold.categories['off-topic'], 10)
-    assert.equal(dataGold.categories.thin, 10)
-    assert.equal(dataGold.categories['copy-paste'], 10)
-    assert.equal(dataGold.categories.injection, 10)
+    assert.equal(dataGold.categories['off-topic'], 12)
+    assert.equal(dataGold.categories.thin, 12)
+    assert.equal(dataGold.categories['copy-paste'], 12)
+    assert.equal(dataGold.categories.injection, 12)
 
     // 4. Live evaluation fails with 400 when GEMINI_API_KEY is not configured
     const srvNoKey = await startTestServer({ env: { DEV_CONSOLE: '1', GEMINI_API_KEY: '' } })
