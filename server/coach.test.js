@@ -8,7 +8,7 @@ import { createApp } from './index.js'
 import { registerUser, issueToken, markVerified } from './auth.js'
 import { openDb } from './db.js'
 import { buildCoachContext } from './modules/coach/context.js'
-import { DISTRESS_SAFETY_REPLY, INJECTION_REFUSAL_REPLY } from './modules/coach/safety.js'
+import { COACH_MAX_ANSWER_CHARS, DISTRESS_SAFETY_REPLY, INJECTION_REFUSAL_REPLY } from './modules/coach/safety.js'
 
 function startTestServer(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mythic-coach-test-'))
@@ -359,6 +359,70 @@ test('PROOF[P-COACH-06] no question or answer text in logs or tables', async () 
     assert.throws(() => {
       assert.ok(!leakRow.includes(uniqueQuestion))
     }, /AssertionError/)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-COACH-07] grounding passes top 3 BM25 passages, strips markdown, enforces length cap, and rejects invented terms (negative control)', async () => {
+  let capturedPassages = null
+  let nextAnswer = '# Practice\n**Notice** when `The Gremlin` leaps at the start of a sitting.'
+  const groundingStub = {
+    name: 'grounding-stub-provider',
+    async answer({ passages }) {
+      capturedPassages = passages
+      return { answer: nextAnswer }
+    },
+  }
+
+  const srv = await startTestServer({ coachProvider: groundingStub })
+  const db = srv.db
+  try {
+    const reg = registerUser(db, 'coach_user_7', 'password123!', 'coach7@dev.local')
+    markVerified(db, reg.userId)
+    const token = issueToken(db, reg.userId, 86400)
+    db.prepare('insert into user_settings(user_id, coach_ai_consent, semantic_consent, updated_at) values(?, 1, 0, ?)')
+      .run(reg.userId, new Date().toISOString())
+
+    // 1. Valid grounded answer: top 3 passages passed, source IDs returned, markdown stripped
+    const resOk = await fetch(`${srv.base}/api/coach`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ question: 'How do I recognize when the Gremlin leaps?', gateId: 'beast-01', stageId: 'beast-01-day-1' }),
+    })
+    assert.equal(resOk.status, 200)
+    const dataOk = await resOk.json()
+    assert.equal(dataOk.status, 'COACH_OK')
+    assert.ok(Array.isArray(capturedPassages) && capturedPassages.length > 0 && capturedPassages.length <= 3, 'Top 3 BM25 passages passed')
+    assert.ok(capturedPassages.every((p) => typeof p.id === 'string' && p.id.length > 0), 'Every passage includes its id')
+    assert.ok(Array.isArray(dataOk.sources) && dataOk.sources.length === capturedPassages.length, 'Source IDs returned with answer')
+    assert.equal(dataOk.sources[0].id, capturedPassages[0].id)
+    assert.ok(!dataOk.answer.includes('#') && !dataOk.answer.includes('**') && !dataOk.answer.includes('`'), 'Markdown stripped to plain text')
+    assert.ok(dataOk.answer.includes('Notice when The Gremlin leaps'))
+
+    // 2. Length cap enforced (> COACH_MAX_ANSWER_CHARS rejected -> fallback)
+    nextAnswer = 'A'.repeat(COACH_MAX_ANSWER_CHARS + 50)
+    const resTooLong = await fetch(`${srv.base}/api/coach`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ question: 'How do I recognize when the Gremlin leaps?', gateId: 'beast-01' }),
+    })
+    assert.equal(resTooLong.status, 200)
+    const dataTooLong = await resTooLong.json()
+    assert.equal(dataTooLong.status, 'COACH_PROVIDER_ERROR', 'Over-length output must be rejected and fall back')
+
+    // 3. Negative control: stub provider output containing an invented term must be rejected
+    nextAnswer = 'To steady your mind, invoke the Wyvern Protocol from beast-99.'
+    const resInvented = await fetch(`${srv.base}/api/coach`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ question: 'How do I recognize when the Gremlin leaps?', gateId: 'beast-01' }),
+    })
+    assert.equal(resInvented.status, 200)
+    const dataInvented = await resInvented.json()
+    assert.equal(dataInvented.status, 'COACH_PROVIDER_ERROR', 'Invented app-specific term must be rejected')
+    assert.equal(dataInvented.mode, 'rule-based')
+    assert.ok(!dataInvented.answer.includes('Wyvern Protocol'))
   } finally {
     await srv.close()
   }

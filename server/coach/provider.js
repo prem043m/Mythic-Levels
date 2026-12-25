@@ -2,10 +2,13 @@
 // FUTURE: return an LLM-backed provider here (same input/output) to get a RAG coach.
 export const ruleBasedProvider = {
   name: 'rule-based',
-  async answer({ question, passages }) {
+  async answer({ question, passages, context }) {
     if (!passages.length) {
+      const closest = context?.gateTitle && context.gateTitle !== 'General Path Guidance'
+        ? ` The closest Gate is ${context.gateTitle}.`
+        : ''
       return {
-        answer: 'I could not find that in the Gates. Try asking about a practice you are doing — attention, discipline, listening, impulses, reflection.',
+        answer: `That is not in the Guide.${closest} Try asking about a practice you are doing — attention, discipline, listening, impulses, or reflection.`,
         sources: [],
       }
     }

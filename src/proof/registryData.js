@@ -460,4 +460,11 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
     docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#8',
     status: 'active',
   },
+  {
+    id: 'P-COACH-07',
+    title: 'Coach grounds answers in top 3 BM25 passages, strips markdown, enforces cap, and rejects invented terms',
+    area: 'coach',
+    docRef: 'docs/BACKEND_ARCHITECTURE_AND_DEV_CONSOLE.md#8',
+    status: 'active',
+  },
 ])

@@ -16,7 +16,7 @@
 import { search } from '../../coach/retriever.js'
 import { ruleBasedProvider } from '../../coach/provider.js'
 import { buildCoachContext } from './context.js'
-import { evaluateQuestionSafety, validateCoachOutput } from './safety.js'
+import { COACH_MAX_ANSWER_CHARS, evaluateQuestionSafety, validateCoachOutput } from './safety.js'
 import { getUsageCount, incrementUsageCount } from '../../platform/usageCounters.js'
 import { asClock } from '../../platform/clock.js'
 
@@ -65,7 +65,7 @@ export async function executeCoachQuery({
 
   // Helper for rule-based fallback
   const getRuleBasedFallback = async (statusCode) => {
-    const passages = search(trimmedQ, { gateId })
+    const passages = search(trimmedQ, { gateId, k: 3 })
     const ruleAnswer = await ruleBasedProvider.answer({ question: trimmedQ, passages, context })
     return {
       status: statusCode,
@@ -115,26 +115,36 @@ export async function executeCoachQuery({
   // 7. Invoke Provider (Injected stub or live Gemini provider)
   try {
     let rawAnswer = null
-    const passages = search(trimmedQ, { gateId })
+    const passages = search(trimmedQ, { gateId, k: 3 })
+    const sources = passages.map((p) => ({ id: p.id, gateId: p.gateId, label: p.label }))
 
     if (coachProvider) {
       rawAnswer = await coachProvider.answer({ question: trimmedQ, passages, context })
     } else {
-      // Live Gemini Assistant Invocation
+      // Live Gemini Assistant Invocation with BM25 grounded passages
       const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
-      const prompt = `You are the Arcana Coach, a supportive practice guide.
-Context:
-- Gate: ${context.gateTitle}
+      const systemInstruction = [
+        'You are the Arcana Coach, a supportive practice guide.',
+        'Answer only from the provided Gate and stage passages.',
+        'Never invent practices, terms, or lore.',
+        'If the passages do not cover the question, say so plainly (that it is not in the Guide) and name the closest Gate.',
+        'Never shame the player. You cannot award XP, increase levels, or alter game state.',
+        `Respond in plain text only (no markdown) and keep the answer under ${COACH_MAX_ANSWER_CHARS} characters.`,
+      ].join(' ')
+
+      const passagesText = passages.length > 0
+        ? passages.map((p) => `[${p.id}] (${p.label})\n${p.text}${p.task ? `\nPractice: ${p.task}` : ''}`).join('\n\n')
+        : 'NONE (no matching passages found in the Guide)'
+
+      const prompt = `Context:
+- Closest/Active Gate: ${context.gateTitle}
 - Stage Task: ${context.stagePrompt}
 - Player Level: ${context.level}
 - Streak: ${context.streak}
 - Recent Disciplines: ${context.recentReasonCodes.join(', ')}
 
-Guidelines:
-1. Provide practical, grounded coaching for their daily discipline.
-2. Never shame the player. Encourage small, sustainable steps.
-3. You cannot award XP, increase levels, or alter game state.
-4. Keep the answer under 250 words.
+Retrieved Gate and Stage Passages (top ${passages.length}):
+${passagesText}
 
 Player Question: ${trimmedQ}`
 
@@ -148,6 +158,7 @@ Player Question: ${trimmedQ}`
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
           body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: { temperature: 0.2, maxOutputTokens: 600 },
           }),
@@ -158,7 +169,7 @@ Player Question: ${trimmedQ}`
         }
         const data = await upstream.json()
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
-        rawAnswer = { answer: text, sources: passages.map((p) => ({ id: p.id, gateId: p.gateId, label: p.label })) }
+        rawAnswer = { answer: text, sources }
       } catch (err) {
         clearTimeout(timer)
         if (err.name === 'AbortError') {
@@ -168,20 +179,20 @@ Player Question: ${trimmedQ}`
       }
     }
 
-    // 7. Validate Output
-    const validation = validateCoachOutput(rawAnswer?.answer || '')
+    // 8. Validate Output (strip markdown, enforce real length cap, reject ungrounded app terms)
+    const validation = validateCoachOutput(rawAnswer?.answer || '', COACH_MAX_ANSWER_CHARS, { passages, context })
     if (!validation.valid) {
       return getRuleBasedFallback('COACH_PROVIDER_ERROR')
     }
 
-    // 8. Completed provider invocation
+    // 9. Completed provider invocation
     return {
       status: 'COACH_OK',
       answer: validation.value,
       mode: 'gemini',
       provider: coachProvider?.name || 'gemini-3.5-flash-lite',
       notice: null,
-      sources: rawAnswer.sources || [],
+      sources: rawAnswer.sources || sources,
       context,
       latencyMs: Date.now() - started,
     }

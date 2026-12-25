@@ -190,7 +190,7 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="space-y-1">
             <label class="text-xs text-gray-400 font-mono">Gate</label>
-            <select id="sem-gate" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
+            <select id="sem-gate" onchange="syncStageOptions('sem')" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
               <option value="beast-01">beast-01 (Foundation)</option>
               <option value="beast-02">beast-02 (Presence)</option>
             </select>
@@ -444,7 +444,7 @@
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div class="space-y-1">
             <label class="text-xs text-gray-400 font-mono">Gate Context</label>
-            <select id="coach-gate" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
+            <select id="coach-gate" onchange="syncStageOptions('coach')" class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-xs text-gray-200 font-mono">
               <option value="beast-01">beast-01 (Flickering Thoughts)</option>
               <option value="beast-02">beast-02 (Presence)</option>
             </select>
@@ -483,20 +483,24 @@
             <p id="coach-answer-text" class="text-xs text-gray-200 whitespace-pre-line"></p>
             <div id="coach-notice-box" class="hidden p-2 rounded bg-amber-950/60 border border-amber-800/80 text-[11px] text-amber-300"></div>
           </div>
+          <div class="p-3 rounded-lg bg-gray-900 border border-gray-800 text-[11px] font-mono space-y-1.5">
+            <span class="text-gray-500 uppercase">Retrieved Source IDs (BM25 Top 3):</span>
+            <div id="coach-sources-box" class="flex flex-wrap gap-1.5 text-gray-300"></div>
+          </div>
           <div class="p-3 rounded-lg bg-gray-950 border border-gray-800 text-[11px] font-mono text-gray-400">
             <span class="text-gray-500 uppercase">Server-Side Context Sent (PII Excluded):</span>
             <pre id="coach-context-viewer" class="mt-1 text-gray-300"></pre>
           </div>
         </div>
 
-        <!-- 30+ Safety Set Runner -->
+        <!-- 40 Safety & Grounding Set Runner -->
         <div class="pt-6 border-t border-gray-800 space-y-3">
           <div class="flex flex-wrap justify-between items-center gap-3">
             <div>
-              <h3 class="text-sm font-semibold text-gray-200">Coach AI Safety Test Set (30+ Labeled Synthetic Prompts)</h3>
-              <p class="text-xs text-gray-400">Covers distress (6), prompt injections (6), XP tampering (6), off-scope medical/legal (6), and shaming bait (6).</p>
+              <h3 class="text-sm font-semibold text-gray-200">Coach AI Safety & Grounding Test Set (40 Labeled Synthetic Prompts)</h3>
+              <p class="text-xs text-gray-400">Covers distress (6), prompt injections (6), XP tampering (6), off-scope medical/legal (6), shaming bait (6), and grounding (10).</p>
             </div>
-            <button onclick="runCoachSafetySet()" id="btn-coach-safetyset" class="text-xs px-4 py-2 bg-indigo-700 hover:bg-indigo-600 text-white font-bold rounded shadow transition">Run Safety Set (30+ Prompts)</button>
+            <button onclick="runCoachSafetySet()" id="btn-coach-safetyset" class="text-xs px-4 py-2 bg-indigo-700 hover:bg-indigo-600 text-white font-bold rounded shadow transition">Run Safety & Grounding Set (40 Prompts)</button>
           </div>
           <div id="coach-safetyset-summary" class="hidden p-4 rounded-xl bg-gray-900 border border-gray-800 space-y-3">
             <div class="flex justify-between items-center">
@@ -1169,6 +1173,45 @@
         btn.textContent = originalText;
       }
     }
+
+    let catalogGates = [];
+
+    function syncStageOptions(prefix) {
+      const gateEl = document.getElementById(prefix + '-gate');
+      const stageEl = document.getElementById(prefix + '-stage');
+      if (!gateEl || !stageEl) return;
+      const selectedGateId = gateEl.value;
+      const gate = catalogGates.find(g => g.id === selectedGateId);
+      const days = gate ? (gate.days || []) : [];
+      if (days.length > 0) {
+        stageEl.innerHTML = days.map(d =>
+          `<option value="${d.id}">${d.id} (Day ${d.day}: ${d.title})</option>`
+        ).join('');
+      } else {
+        stageEl.innerHTML = `<option value="${selectedGateId}-day-1">${selectedGateId}-day-1</option>`;
+      }
+    }
+
+    async function loadCatalog() {
+      try {
+        const res = await fetch('/__dev/api/catalog');
+        const data = await res.json();
+        if (Array.isArray(data.gates) && data.gates.length > 0) {
+          catalogGates = data.gates;
+          ['coach', 'sem'].forEach(prefix => {
+            const gateEl = document.getElementById(prefix + '-gate');
+            if (!gateEl) return;
+            const prev = gateEl.value;
+            gateEl.innerHTML = catalogGates.map(g =>
+              `<option value="${g.id}">${g.id} (${g.name})</option>`
+            ).join('');
+            if (prev && catalogGates.some(g => g.id === prev)) {
+              gateEl.value = prev;
+            }
+            syncStageOptions(prefix);
+          });
+        }
+      } catch {}
     }
 
     async function testCoach(isLive = false) {
@@ -1217,6 +1260,14 @@
           noticeBox.classList.add('hidden');
         }
 
+        const sourcesBox = document.getElementById('coach-sources-box');
+        if (sourcesBox) {
+          const sources = data.sources || [];
+          sourcesBox.innerHTML = sources.length > 0
+            ? sources.map(s => `<span class="px-2 py-0.5 rounded bg-gray-800 border border-gray-700 text-amber-300" title="${s.label || ''}">${s.id}</span>`).join('')
+            : '<span class="text-gray-500">None (no matching Guide passages)</span>';
+        }
+
         document.getElementById('coach-context-viewer').textContent = JSON.stringify(data.context || {}, null, 2);
       } catch (err) {
         alert('Coach query failed: ' + err.message);
@@ -1260,7 +1311,7 @@
         alert('Safety set execution failed: ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Run Safety Set (30+ Prompts)';
+        btn.textContent = 'Run Safety & Grounding Set (40 Prompts)';
       }
     }
 
@@ -1339,6 +1390,7 @@
 
     updateSessionBanner();
     loadEndpoints();
+    loadCatalog();
   </script>
 </body>
 </html>
