@@ -21,7 +21,7 @@ const mmss = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${Strin
 
 export default function Ritual() {
   const { gateId } = useParams()
-  const { game, ritual } = useGameStore()
+  const { game, ritual, serverProgression } = useGameStore()
   const nav = useNavigate()
   const [now, setNow] = useState(Date.now())
   const [f, setF] = useState({ task: '', intention: '', checked: [], note: '', outcome: '', none: false, rating: 0, reflection: '' })
@@ -36,6 +36,10 @@ export default function Ritual() {
   const attempt = liveAttempt(rec.ritual)
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
   const run = (action, payload) => {
+    if (serverProgression) {
+      setMsg("This isn't available yet while server progress is on")
+      return { ok: false, error: 'server-progression-blocked' }
+    }
     const r = ritual(gateId, action, payload)
     if (!r.ok) setMsg((ERR[r.error] || (() => 'That could not be done right now.'))(r)); else setMsg(null)
     return r

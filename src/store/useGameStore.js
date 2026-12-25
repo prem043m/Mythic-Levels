@@ -105,6 +105,11 @@ export const useGameStore = create((set, get) => {
   const isCurrentCommitmentAccount = (account) => currentCommitmentAccount() === account
   const isSaveSynchronizedForAccount = (account) => {
     const state = get()
+    if (state.serverProgression) {
+      return accountIdentity(state.auth) === account
+        && Boolean(state.auth?.token)
+        && state.serverHasSave === true
+    }
     return accountIdentity(state.auth) === account
       && state.auth?.syncReady === true
       && state.sync.status === 'ok'
@@ -182,6 +187,7 @@ export const useGameStore = create((set, get) => {
   sync: { status: 'idle', at: null, error: null },
   saveSyncPending: false,
   serverProgression: false,
+  serverHasSave: false,
   commitmentOverview: null,
   commitmentQueue: [],
   commitmentSyncStatus: 'idle',
@@ -237,7 +243,7 @@ export const useGameStore = create((set, get) => {
       const res = await api.getProgressionToday()
       if (!res?.ok) return res
       const enabled = Boolean(res.serverProgression)
-      set({ serverProgression: enabled })
+      set({ serverProgression: enabled, serverHasSave: Boolean(res.hasSave) })
       if (enabled && res.state) {
         get().hydrateServerProgression(res.state)
       }

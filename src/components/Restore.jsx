@@ -8,7 +8,7 @@ const field = 'w-full rounded-lg bg-obsidian-2 border border-ancient-dim/40 px-3
 
 // Restore an existing journey on a new device: from a JSON file, or from the server.
 export default function Restore() {
-  const { importSave, signIn, pull } = useGameStore()
+  const { importSave, signIn, pull, serverProgression } = useGameStore()
   const nav = useNavigate()
   const [msg, setMsg] = useState(null)
   const [u, setU] = useState('')
@@ -17,6 +17,10 @@ export default function Restore() {
   const onFile = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
+    if (serverProgression) {
+      setMsg("This isn't available yet while server progress is on")
+      return
+    }
     const r = importSave(await file.text())
     if (r.ok) nav('/dashboard'); else setMsg('That file is not a valid Mythic Levels save.')
   }

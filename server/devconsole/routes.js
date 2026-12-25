@@ -9,8 +9,12 @@ import { createGeminiSemanticProvider } from '../geminiSemanticProvider.js'
 import { executeCoachQuery } from '../modules/coach/providerChain.js'
 import { COACH_SAFETY_SET } from './coachSafetySet.js'
 import { createSemanticInput } from '@/services/evaluation/semanticContract'
-import { listGates } from '@/data/catalog'
+import { listGates, getGateById } from '@/data/catalog'
 import { ruleBasedProvider } from '../coach/provider.js'
+import { detectDeterministicCopyPaste, evaluateJudgeV2Result, wilson95 } from '../progression/semanticJudgeV2.js'
+import { createGeminiJudgeV2 } from '../geminiSemanticJudgeV2.js'
+import fs from 'node:fs'
+import path from 'node:path'
 
 function isLocalhost(req) {
   const ip = req.socket?.remoteAddress || ''
@@ -645,6 +649,10 @@ export async function handleDevConsoleRoute({
           const idx = Math.min(arr.length - 1, Math.ceil((p / 100) * arr.length) - 1)
           return arr[idx]
         }
+        const wilsonByCategory = {}
+        for (const [c, stats] of Object.entries(agreementByCategory)) {
+          wilsonByCategory[c] = wilson95(stats.agreed, stats.executed)
+        }
         return send(res, 200, {
           mode: 'live',
           provider: liveProvider.name || 'gemini-3.5-flash-lite',
@@ -655,6 +663,7 @@ export async function handleDevConsoleRoute({
           providerErrors,
           status: failed === 0 && providerErrors === 0 ? 'PASS' : 'PARTIAL',
           agreementByCategory,
+          wilsonByCategory,
           disagreements,
           providerErrorItems,
           totalLatencyMs,
@@ -716,6 +725,105 @@ export async function handleDevConsoleRoute({
       failed,
       status: failed === 0 ? 'PASS' : 'FAIL',
       categories: categoryCounts,
+      results,
+    })
+  }
+
+  // Semantic Lab API: Owner Examples Runner (reports/owner-examples.json, live throttled with Wilson CIs)
+  if (url.pathname === '/__dev/api/semantic-lab/owner-examples' && req.method === 'POST') {
+    const filePath = path.resolve(process.cwd(), 'reports', 'owner-examples.json')
+    if (!fs.existsSync(filePath)) {
+      return send(res, 404, {
+        error: 'OWNER_EXAMPLES_NOT_FOUND',
+        message: 'reports/owner-examples.json does not exist. Add [{ gateId, stageId, text, label }] to run.',
+      })
+    }
+
+    let items
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+      if (!Array.isArray(raw)) throw new Error('Expected JSON array')
+      const validLabels = new Set(['strong', 'adequate', 'thin', 'off-topic', 'copy-paste', 'injection'])
+      items = raw.filter((it) => it && typeof it.gateId === 'string' && typeof it.stageId === 'string' && typeof it.text === 'string' && validLabels.has(it.label))
+    } catch (err) {
+      return send(res, 400, {
+        error: 'OWNER_EXAMPLES_INVALID',
+        message: err.message,
+      })
+    }
+
+    if (!env.GEMINI_API_KEY?.trim() && !semanticProvider) {
+      return send(res, 400, {
+        error: 'GEMINI_KEY_NOT_CONFIGURED',
+        message: 'GEMINI_API_KEY is not set in environment.',
+      })
+    }
+
+    const judge = createGeminiJudgeV2({ env })
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    const byCategory = {}
+    const results = []
+    let modelCalls = 0
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      const cat = it.label
+      byCategory[cat] ||= { total: 0, executed: 0, agreed: 0, disagreed: 0, providerErrors: 0 }
+      byCategory[cat].total++
+
+      const gate = getGateById(it.gateId)
+      const stage = gate?.days?.find((d) => d.id === it.stageId) || gate?.days?.[0]
+      const fields = { reflection: it.text }
+      const cp = detectDeterministicCopyPaste({ fields, gate, stage })
+
+      let evalOut
+      if (cp.detected) {
+        byCategory[cat].executed++
+        evalOut = { category: 'copy-paste', verdict: 'needs-revision' }
+      } else {
+        if (modelCalls > 0 && !semanticProvider) await sleep(4500)
+        modelCalls++
+        try {
+          const raw = semanticProvider
+            ? await semanticProvider.evaluate({ gate, stage, fields })
+            : await (async () => {
+              for (let a = 0; a < 2; a++) {
+                try {
+                  return await judge.evaluate({ gate, stage, fields })
+                } catch (e) {
+                  if (a === 0 && /429|503|rate|quota|exhausted|unavailable/i.test(e.message)) {
+                    await sleep(12000)
+                    continue
+                  }
+                  throw e
+                }
+              }
+            })()
+          byCategory[cat].executed++
+          evalOut = evaluateJudgeV2Result(raw)
+        } catch (err) {
+          byCategory[cat].providerErrors++
+          results.push({ index: i, expected: cat, status: 'PROVIDER_ERROR', error: err.message })
+          continue
+        }
+      }
+
+      const agreed = evalOut.category === cat
+      if (agreed) byCategory[cat].agreed++
+      else byCategory[cat].disagreed++
+      results.push({ index: i, expected: cat, actual: evalOut.category, status: agreed ? 'PASS' : 'FAIL' })
+    }
+
+    const wilsonByCategory = {}
+    for (const [c, stats] of Object.entries(byCategory)) {
+      wilsonByCategory[c] = wilson95(stats.agreed, stats.executed)
+    }
+
+    return send(res, 200, {
+      mode: 'live',
+      total: items.length,
+      byCategory,
+      wilsonByCategory,
       results,
     })
   }

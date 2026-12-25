@@ -7,22 +7,49 @@ import { Panel, H, Btn, Bar } from '@/components/ui'
 import { GateEmblem } from '@/components/ProgressionIdentity'
 
 export function Journal() {
-  const { game, addReflection, removeReflection } = useGameStore()
+  const { game, addReflection, removeReflection, serverProgression } = useGameStore()
   const [t, setT] = useState('')
+  const [blockMsg, setBlockMsg] = useState(null)
   const list = game.progress.reflections
   return (
     <div className="space-y-4">
       <Panel>
         <H>New reflection</H>
         <textarea aria-label="Reflection" className="w-full rounded-lg bg-obsidian-2 border border-ancient-dim/40 p-2" rows={3} value={t} onChange={(e) => setT(e.target.value)} />
-        <Btn className="mt-2" disabled={t.trim().length < 12} onClick={() => { addReflection(t, game.player.currentArcana + '-' + String(game.player.currentGate).padStart(2, '0')); setT('') }}>Save</Btn>
+        <Btn
+          className="mt-2"
+          disabled={t.trim().length < 12}
+          onClick={() => {
+            if (serverProgression) {
+              setBlockMsg("This isn't available yet while server progress is on")
+              return
+            }
+            addReflection(t, game.player.currentArcana + '-' + String(game.player.currentGate).padStart(2, '0'))
+            setT('')
+          }}
+        >
+          Save
+        </Btn>
+        {blockMsg && <p role="alert" className="text-sm text-ember mt-2">{blockMsg}</p>}
       </Panel>
       {list.length === 0 && <p className="text-muted">No reflections yet. Quest reflections you write appear in each Gate’s record.</p>}
       {list.map((r) => (
         <Panel key={r.id}>
           <p className="text-xs text-muted">{r.dateKey}{r.gateId && getGateById(r.gateId) ? <span className="inline-progression-identity"><GateEmblem gateId={r.gateId} size="tiny" state="completed" /> · {getGateById(r.gateId).name}</span> : ''}</p>
           <p className="whitespace-pre-wrap">{r.text}</p>
-          <Btn variant="ghost" className="mt-2 text-sm" onClick={() => confirm('Delete this reflection?') && removeReflection(r.id)}>Delete</Btn>
+          <Btn
+            variant="ghost"
+            className="mt-2 text-sm"
+            onClick={() => {
+              if (serverProgression) {
+                setBlockMsg("This isn't available yet while server progress is on")
+                return
+              }
+              if (confirm('Delete this reflection?')) removeReflection(r.id)
+            }}
+          >
+            Delete
+          </Btn>
         </Panel>
       ))}
     </div>
@@ -48,7 +75,8 @@ export function Analytics() {
 }
 
 export function Profile() {
-  const { game, reset, exportJson } = useGameStore()
+  const { game, reset, exportJson, serverProgression } = useGameStore()
+  const [profileBlockMsg, setProfileBlockMsg] = useState(null)
   const { player, settings } = game
   const glyph = AVATARS.find((a) => a.id === player.avatar)?.glyph
   const download = () => {
@@ -73,8 +101,21 @@ export function Profile() {
       <Panel><H>Save</H>
         <div className="flex gap-2 flex-wrap">
           <Btn variant="ghost" onClick={download}>Export save (JSON)</Btn>
-          <Btn variant="ghost" onClick={() => confirm('This permanently erases all progress. Continue?') && reset()}>Erase all progress</Btn>
-        </div></Panel>
+          <Btn
+            variant="ghost"
+            onClick={() => {
+              if (serverProgression) {
+                setProfileBlockMsg("This isn't available yet while server progress is on")
+                return
+              }
+              if (confirm('This permanently erases all progress. Continue?')) reset()
+            }}
+          >
+            Erase all progress
+          </Btn>
+        </div>
+        {profileBlockMsg && <p role="alert" className="text-sm text-ember mt-2">{profileBlockMsg}</p>}
+      </Panel>
     </div>
   )
 }

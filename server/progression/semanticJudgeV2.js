@@ -72,7 +72,8 @@ export function detectDeterministicCopyPaste({ fields = {}, gate = null, stage =
     }
   }
 
-  // 2. Containment / similarity against stage prompt, objective, Gate text, and earlier submissions
+  // 2. Containment / similarity against stage prompt, objective, explanation, Gate text, and earlier submissions
+  // Checked both per submitted field AND on combined text.
   const references = [
     stage?.task,
     stage?.objective,
@@ -82,24 +83,43 @@ export function detectDeterministicCopyPaste({ fields = {}, gate = null, stage =
     gate?.philosophy,
     gate?.outcome,
     ...(Array.isArray(others) ? others : []),
-  ].filter((v) => typeof v === 'string' && v.trim().length >= 20)
+  ].filter((v) => typeof v === 'string' && v.trim().length >= 16)
 
   const combined = fieldValues.join(' ').trim()
-  const combinedLower = combined.toLowerCase()
-  const combinedTokens = tokenize(combinedLower)
+  const candidates = [...fieldValues, combined]
 
-  for (const ref of references) {
-    const refLower = ref.trim().toLowerCase()
-    if (refLower.length >= 30 && (combinedLower.includes(refLower) || refLower.includes(combinedLower) && combinedLower.length >= 30)) {
-      return { detected: true, reason: 'CONTAINS_REFERENCE_TEXT' }
-    }
-    const refTokens = tokenize(refLower)
-    if (combinedTokens.length >= 6 && refTokens.length >= 6 && jaccard(combinedTokens, refTokens) >= 0.72) {
-      return { detected: true, reason: 'SIMILAR_TO_REFERENCE_TEXT' }
+  for (const cand of candidates) {
+    const candLower = cand.trim().toLowerCase()
+    const candTokens = tokenize(candLower)
+    for (const ref of references) {
+      const refLower = ref.trim().toLowerCase()
+      if (refLower.length >= 20 && (candLower.includes(refLower) || (refLower.includes(candLower) && candLower.length >= 20))) {
+        return { detected: true, reason: 'CONTAINS_REFERENCE_TEXT' }
+      }
+      const refTokens = tokenize(refLower)
+      if (candTokens.length >= 4 && refTokens.length >= 4 && jaccard(candTokens, refTokens) >= 0.72) {
+        return { detected: true, reason: 'SIMILAR_TO_REFERENCE_TEXT' }
+      }
     }
   }
 
   return { detected: false }
+}
+
+/**
+ * Computes 95% Wilson score confidence interval [low, high] for proportion k / n.
+ */
+export function wilson95(k, n) {
+  if (!n || n <= 0) return { low: 0, high: 0 }
+  const z = 1.96
+  const p = k / n
+  const denom = 1 + (z * z) / n
+  const center = (p + (z * z) / (2 * n)) / denom
+  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom
+  return {
+    low: Number(Math.max(0, center - half).toFixed(4)),
+    high: Number(Math.min(1, center + half).toFixed(4)),
+  }
 }
 
 export function validateJudgeV2Output(raw) {

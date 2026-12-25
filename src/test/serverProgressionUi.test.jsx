@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Gate from '@/pages/Gate'
+import Plan from '@/pages/Plan'
+import { Journal } from '@/pages/Others'
 import { useGameStore } from '@/store/useGameStore'
 import { createInitialState } from '@/services/progression/engine'
-import { api } from '@/services/api/client'
+import { api, setAuth } from '@/services/api/client'
 import { createStorage, createLocalStorageAdapter } from '@/services/storage/storage'
 
 const storage = createStorage(createLocalStorageAdapter())
@@ -135,12 +137,26 @@ describe('Part E: Server-owned progression UI wiring (behind serverProgression f
     expect(useGameStore.getState().game.player.xp).toBe(0)
     expect(screen.getAllByRole('textbox')[1].value).toBe('Too brief')
 
-    // Error code copy: daily-stage-limit
-    postSpy.mockResolvedValueOnce({ ok: false, error: 'daily-stage-limit' })
-    fireEvent.click(screen.getByRole('button', { name: /check and seal this stage/i }))
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/already completed/i)
-    })
+    // Error code copy: test every error code in Gate ERR map
+    const errChecks = [
+      ['stage-locked', /Finish the previous stage first/i],
+      ['daily-stage-limit', /already completed/i],
+      ['locked-gate', /Gate is still locked/i],
+      ['already-complete', /already complete/i],
+      ['missing-quest', /could not be found/i],
+      ['invalid-idempotency-key', /submission key/i],
+      ['idempotency-conflict', /already used this key/i],
+      ['not-accepted', /needs a little more detail/i],
+      ['unauthorized', /sign in again/i],
+      ['server-error', /server could not complete/i],
+    ]
+    for (const [code, pattern] of errChecks) {
+      postSpy.mockResolvedValueOnce({ ok: false, error: code })
+      fireEvent.click(screen.getByRole('button', { name: /check and seal this stage/i }))
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent(pattern)
+      })
+    }
 
     // Unreachable server keeps draft and shows try-again copy with no local reward
     postSpy.mockRejectedValueOnce(new Error('Network down'))
@@ -150,5 +166,88 @@ describe('Part E: Server-owned progression UI wiring (behind serverProgression f
     })
     expect(useGameStore.getState().game.player.xp).toBe(0)
     expect(screen.getAllByRole('textbox')[1].value).toBe('Too brief')
+  })
+
+  it('PROOF[P-PROG-09] uncovered client progression actions are blocked with authored message when serverProgression is true (with negative control)', () => {
+    const blockedMsg = "This isn't available yet while server progress is on"
+
+    // 1. Journal reflection blocked when serverProgression is true
+    render(
+      <MemoryRouter>
+        <Journal />
+      </MemoryRouter>,
+    )
+    fireEvent.change(screen.getByLabelText('Reflection'), {
+      target: { value: 'A reflection that is longer than twelve characters.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(blockedMsg)
+    expect(useGameStore.getState().game.progress.reflections).toHaveLength(0)
+
+    // 2. Plan save blocked when serverProgression is true
+    render(
+      <MemoryRouter>
+        <Plan />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: /Save plan/i })[0])
+    expect(screen.getAllByRole('alert').some((el) => el.textContent.includes(blockedMsg))).toBe(true)
+
+    // Negative control: when serverProgression is false, Journal Save works normally
+    useGameStore.setState({ serverProgression: false })
+    render(
+      <MemoryRouter>
+        <Journal />
+      </MemoryRouter>,
+    )
+    const inputs = screen.getAllByLabelText('Reflection')
+    fireEvent.change(inputs[inputs.length - 1], {
+      target: { value: 'A reflection that is longer than twelve characters.' },
+    })
+    const saves = screen.getAllByRole('button', { name: 'Save' })
+    fireEvent.click(saves[saves.length - 1])
+    expect(useGameStore.getState().game.progress.reflections).toHaveLength(1)
+  })
+
+  it('PROOF[P-PROG-10] when serverProgression is true, commitments gate requires only hasSave and live session, not local sync state (with negative control)', async () => {
+    vi.spyOn(api, 'getCommitmentOverview').mockResolvedValue({
+      ok: true,
+      active: null,
+      history: [],
+    })
+
+    // Local sync is unsynchronized (saveSyncPending: true, sync.status: 'idle'),
+    // but serverProgression: true and serverHasSave: true with a live session!
+    setAuth({ token: 'live-token', username: 'seeker', syncReady: false })
+    useGameStore.setState({
+      serverProgression: true,
+      serverHasSave: true,
+      saveSyncPending: true,
+      sync: { status: 'idle', at: null, error: null },
+      auth: { token: 'live-token', username: 'seeker', syncReady: false },
+      commitmentAccount: 'seeker',
+    })
+
+    render(
+      <MemoryRouter>
+        <Plan />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Save synchronization required/i)).not.toBeInTheDocument()
+    })
+
+    // Negative control: when serverProgression is false and saveSyncPending is true, Save synchronization required blocks
+    cleanup()
+    useGameStore.setState({ serverProgression: false, commitmentAccount: 'seeker' })
+    render(
+      <MemoryRouter>
+        <Plan />
+      </MemoryRouter>,
+    )
+    await waitFor(() => {
+      expect(screen.getByText(/Save synchronization required/i)).toBeInTheDocument()
+    })
   })
 })

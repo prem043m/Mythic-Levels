@@ -88,6 +88,8 @@ function CommitmentAcceptance({ game, suggestion }) {
     sync,
     saveSyncPending,
     saveError,
+    serverProgression,
+    serverHasSave,
     commitmentOverview,
     commitmentQueue,
     commitmentAccount,
@@ -98,13 +100,15 @@ function CommitmentAcceptance({ game, suggestion }) {
   const candidate = resolveActionableMainStage(game, suggestion)
   const account = typeof auth?.username === 'string' ? auth.username.trim().toLowerCase() : null
   const accountScopeMatches = Boolean(account && commitmentAccount === account)
-  const saveIsSafe = Boolean(
-    accountScopeMatches
-    && auth?.syncReady === true
-    && sync?.status === 'ok'
-    && saveSyncPending === false
-    && !saveError,
-  )
+  const saveIsSafe = serverProgression
+    ? Boolean(accountScopeMatches && auth?.token && serverHasSave)
+    : Boolean(
+      accountScopeMatches
+      && auth?.syncReady === true
+      && sync?.status === 'ok'
+      && saveSyncPending === false
+      && !saveError,
+    )
   const [queueLoadResult, setQueueLoadResult] = useState(null)
   const [confirming, setConfirming] = useState(false)
   const [durationHours, setDurationHours] = useState(24)
@@ -390,7 +394,16 @@ function PlanEditor({ title, plan, isSaved, onSave, gate, game, accountKey, isTo
 }
 
 export default function Plan() {
-  const { game, savePlan, auth } = useGameStore()
+  const { game, savePlan, auth, serverProgression } = useGameStore()
+  const [planBlockMsg, setPlanBlockMsg] = useState(null)
+  const guardedSavePlan = (p) => {
+    if (serverProgression) {
+      setPlanBlockMsg("This isn't available yet while server progress is on")
+      return
+    }
+    setPlanBlockMsg(null)
+    savePlan(p)
+  }
   const accountKey = auth?.username?.trim().toLowerCase() || 'anonymous'
   const today = todayKey()
   const tomorrow = addDays(today, 1)
@@ -408,12 +421,13 @@ export default function Plan() {
     <div className="space-y-4">
       <h1 className="font-display text-3xl text-ancient">Daily Plan</h1>
       {!isAvailableOn(game.settings) && <p className="text-sm text-muted">Today is a rest day in your schedule. Practice is still allowed; rest is part of the path.</p>}
+      {planBlockMsg && <p role="alert" className="text-sm text-ember">{planBlockMsg}</p>}
       <PlanEditor
         key={`${today}-${Boolean(game.progress.dailyPlans[today])}`}
         title={`Today · ${today}`}
         plan={generateDailyPlan(game, today)}
         isSaved={Boolean(game.progress.dailyPlans[today])}
-        onSave={savePlan}
+        onSave={guardedSavePlan}
         gate={gate}
         game={game}
         accountKey={accountKey}
@@ -424,7 +438,7 @@ export default function Plan() {
         title={`Tomorrow · ${tomorrow}${isAvailableOn(game.settings, tmrwDate) ? '' : ' (rest day)'}`}
         plan={generateDailyPlan(game, tomorrow)}
         isSaved={Boolean(game.progress.dailyPlans[tomorrow])}
-        onSave={savePlan}
+        onSave={guardedSavePlan}
         gate={gate}
         game={game}
       />

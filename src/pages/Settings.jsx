@@ -122,7 +122,7 @@ function Account() {
 }
 
 export default function Settings() {
-  const { game, updateSettings, exportJson, importSave, reset, auth } = useGameStore()
+  const { game, updateSettings, exportJson, importSave, reset, auth, serverProgression } = useGameStore()
   const s = game.settings
   const [note, setNote] = useState(null)
   const durations = DURATIONS.includes(s.dailyDuration) ? DURATIONS : [...DURATIONS, s.dailyDuration].sort((a, b) => a - b)
@@ -146,6 +146,10 @@ export default function Settings() {
   const onImport = async (e) => {
     const file = e.target.files?.[0]
     e.target.value = ''
+    if (serverProgression) {
+      setNote("This isn't available yet while server progress is on")
+      return
+    }
     if (!file || !confirm('Replace all progress on this device with this file?')) return
     const r = importSave(await file.text())
     setNote(r.ok ? 'Save imported.' : 'That file is not a valid Mythic Levels save.')
@@ -185,7 +189,18 @@ export default function Settings() {
           <Btn variant="ghost" onClick={download}>Export save</Btn>
           <label className="cursor-pointer rounded-lg border border-ancient-dim px-4 py-2 font-semibold hover:border-ancient">Import save
             <input type="file" accept="application/json,.json" className="sr-only" onChange={onImport} /></label>
-          <Btn variant="ghost" onClick={() => confirm('This permanently erases all progress on this device. Continue?') && reset()}>Erase all progress</Btn>
+          <Btn
+            variant="ghost"
+            onClick={() => {
+              if (serverProgression) {
+                setNote("This isn't available yet while server progress is on")
+                return
+              }
+              if (confirm('This permanently erases all progress on this device. Continue?')) reset()
+            }}
+          >
+            Erase all progress
+          </Btn>
         </div></Panel>
       <Panel><H>Advisory reflection feedback</H>
         <label className="flex items-center gap-2 min-h-[44px]">

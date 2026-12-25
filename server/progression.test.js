@@ -138,12 +138,13 @@ test('PROOF[P-PROG-02] existing saves import once as LEGACY_IMPORT with no repla
     db.prepare('insert into saves(user_id, state, updated_at, revision) values(?, ?, ?, 1)')
       .run(reg.userId, JSON.stringify(legacyState), '2026-12-20T00:00:00.000Z')
 
-    // First GET /api/progression/today triggers single LEGACY_IMPORT
+    // First GET /api/progression/today triggers single LEGACY_IMPORT and reports hasSave: true
     const today1 = await fetch(`${srv.base}/api/progression/today`, {
       headers: { authorization: `Bearer ${token}` },
     })
     assert.equal(today1.status, 200)
     const todayBody1 = await today1.json()
+    assert.equal(todayBody1.hasSave, true)
     assert.equal(todayBody1.player.xp, 150)
     assert.equal(todayBody1.player.cp, 12)
     assert.equal(todayBody1.player.ap, 5)

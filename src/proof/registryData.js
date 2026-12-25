@@ -523,4 +523,18 @@ export const PROOF_REGISTRY_DATA = Object.freeze([
     docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
     status: 'active',
   },
+  {
+    id: 'P-PROG-09',
+    title: 'Uncovered client progression actions are blocked with authored message when serverProgression is true',
+    area: 'progression',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
+    status: 'active',
+  },
+  {
+    id: 'P-PROG-10',
+    title: 'Commitments gate requires only hasSave and live session when serverProgression is true',
+    area: 'progression',
+    docRef: 'docs/API_CONTRACT_AND_FRONTEND_MAP.md#4',
+    status: 'active',
+  },
 ])

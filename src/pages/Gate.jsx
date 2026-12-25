@@ -115,11 +115,19 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
   }
   const sealIt = () => {
     setErr(null)
+    if (serverProgression) {
+      setErr("This isn't available yet while server progress is on")
+      return
+    }
     const res = seal(gate.id, day.id, day.durationMinutes)
     if (res.ok) { setOpen(false); setVerdict(null) } else setErr(ERR[res.error] || 'Could not seal this stage.')
   }
   const improve = () => {
     setErr(null)
+    if (serverProgression) {
+      setErr("This isn't available yet while server progress is on")
+      return
+    }
     const res = revise(gate.id, day.day, text)
     if (res.ok) { setText(''); setVerdict(null) } else if (res.error === 'not-accepted') setVerdict(res.evaluation); else setErr('Could not save the revision.')
   }
@@ -185,7 +193,8 @@ function Stage({ gate, day, rec, ev, available, limitReached }) {
 
 export default function Gate() {
   const { gateId } = useParams()
-  const { game, lastResult, clearResult, enter } = useGameStore()
+  const { game, lastResult, clearResult, enter, serverProgression } = useGameStore()
+  const [gateBlockMsg, setGateBlockMsg] = useState(null)
   const gate = getGateById(gateId)
   const rec = game.progress.gates[gateId]
   if (!gate) return <Navigate to={ROUTES.journey} replace />
@@ -218,7 +227,22 @@ export default function Gate() {
       <Panel>
         <p className="text-sm">{gate.lore}</p>
         <details className="mt-3 text-sm text-muted"><summary className="cursor-pointer text-ink">Philosophy &amp; intended outcome</summary><p className="mt-2">{gate.philosophy}</p><p className="mt-2">{gate.outcome}</p></details>
-        {!isCurrent && !rec.completedAt && <Btn variant="ghost" className="mt-3" onClick={() => enter(gateId)}>Make this my current Gate</Btn>}
+        {!isCurrent && !rec.completedAt && (
+          <Btn
+            variant="ghost"
+            className="mt-3"
+            onClick={() => {
+              if (serverProgression) {
+                setGateBlockMsg("This isn't available yet while server progress is on")
+                return
+              }
+              enter(gateId)
+            }}
+          >
+            Make this my current Gate
+          </Btn>
+        )}
+        {gateBlockMsg && <p role="alert" className="text-sm text-ember mt-2">{gateBlockMsg}</p>}
       </Panel>
 
       <Panel>

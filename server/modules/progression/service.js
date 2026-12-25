@@ -152,6 +152,10 @@ export function ensureProgressionState(db, userId, clock) {
 export function getProgressionToday({ db, userId, clock, env = process.env }) {
   const clk = asClock(clock)
   const dateKey = clk.iso().slice(0, 10)
+  const hasSave = Boolean(
+    db.prepare('select 1 from saves where user_id=?').get(userId)
+    || db.prepare('select 1 from progression_state where user_id=?').get(userId),
+  )
   const { state, revision, legacyImportedAt } = ensureProgressionState(db, userId, clk)
   const arcana = state.player?.currentArcana || 'beast'
   const gateNum = state.player?.currentGate || 1
@@ -169,6 +173,7 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
   return {
     dateKey,
     revision,
+    hasSave,
     legacyImportedAt,
     serverProgression: isServerProgressionEnabled(env),
     semanticRewards: isSemanticRewardsEnabled(env),

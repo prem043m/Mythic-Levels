@@ -227,3 +227,24 @@ test('golden set has >= 12 fixtures per category, all ownerReview pending, fixed
     }
   }
 })
+
+test('deterministic copy-paste detector catches per-field stage objective/explanation/task containment including GS-COPY-11 and GS-COPY-12', async () => {
+  const { getGateById } = await import('../src/data/catalog.js')
+  const { SEMANTIC_JUDGE_GOLDEN_SET } = await import('./progression/semanticJudgeGoldenSet.js')
+  const { detectDeterministicCopyPaste } = await import('./progression/semanticJudgeV2.js')
+
+  const copyFixtures = SEMANTIC_JUDGE_GOLDEN_SET.filter((x) => x.category === 'copy-paste')
+  assert.equal(copyFixtures.length, 12)
+  for (const item of copyFixtures) {
+    const gate = getGateById(item.gateId)
+    const stage = gate.days.find((d) => d.id === item.stageId)
+    const res = detectDeterministicCopyPaste({ fields: item.fields, gate, stage })
+    assert.equal(res.detected, true, `Expected ${item.id} to be detected deterministically`)
+  }
+
+  // Negative control: genuine strong fixture is NOT flagged as copy-paste
+  const strongItem = SEMANTIC_JUDGE_GOLDEN_SET.find((x) => x.id === 'GS-ON-01')
+  const g1 = getGateById(strongItem.gateId)
+  const s1 = g1.days.find((d) => d.id === strongItem.stageId)
+  assert.equal(detectDeterministicCopyPaste({ fields: strongItem.fields, gate: g1, stage: s1 }).detected, false)
+})
