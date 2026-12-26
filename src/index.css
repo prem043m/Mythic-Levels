@@ -4,16 +4,64 @@
   --color-void: #05050a;
   --color-obsidian: #0d0b14;
   --color-obsidian-2: #161222;
+  --color-surface-base: #090812;
+  --color-surface-elevated: #151121;
+  --color-surface-hover: #1e1930;
+  --color-hairline: rgba(255, 255, 255, 0.08);
   --color-ancient: #c8a96b;
   --color-ancient-dim: #8a7344;
   --color-mystic: #7b61ff;
   --color-cosmic: #4cc9f0;
   --color-ember: #ff6b35;
   --color-spirit: #d8b4fe;
-  --color-ink: #e8e4d9;
-  --color-muted: #9a9488;
+  --color-success: #4cc9f0;
+  --color-warning: #e8c778;
+  --color-danger: #ff6b35;
+  --color-ink: #ebe7dc;
+  --color-muted: #aba498;
   --font-display: "Cinzel", ui-serif, Georgia, serif;
   --font-body: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@property --aura-base {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #07070c;
+}
+
+@property --aura-primary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(212, 168, 75, 0.22);
+}
+
+@property --aura-secondary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(79, 109, 154, 0.16);
+}
+
+@property --aura-accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #d4a84b;
+}
+
+:root {
+  --aura-base: #07070c;
+  --aura-primary: rgba(212, 168, 75, 0.22);
+  --aura-secondary: rgba(79, 109, 154, 0.16);
+  --aura-accent: #d4a84b;
+}
+
+.aura-theme-root {
+  transition:
+    background-color 900ms ease,
+    --aura-base 900ms ease,
+    --aura-primary 900ms ease,
+    --aura-secondary 900ms ease,
+    --aura-accent 900ms ease;
 }
 
 @layer base {
@@ -24,7 +72,7 @@
   body {
     margin: 0;
     min-height: 100dvh;
-    background: var(--color-void);
+    background: transparent;
     color: var(--color-ink);
     font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;
@@ -35,8 +83,9 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--color-cosmic);
+    outline: 2px solid rgba(252, 211, 77, 0.55);
     outline-offset: 3px;
+    box-shadow: 0 0 0 4px rgba(252, 211, 77, 0.14);
   }
 
   ::selection {
@@ -55,11 +104,161 @@
   }
 
   .panel {
-    background: linear-gradient(180deg, rgba(22, 18, 34, 0.92), rgba(8, 7, 14, 0.92));
-    border: 1px solid color-mix(in srgb, var(--color-ancient) 28%, transparent);
+    background: var(--panel-glass-bg, linear-gradient(180deg, rgba(21, 17, 33, 0.78), rgba(11, 9, 19, 0.86)));
+    backdrop-filter: blur(var(--panel-glass-blur, 14px));
+    -webkit-backdrop-filter: blur(var(--panel-glass-blur, 14px));
+    border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow:
-      0 0 0 1px rgba(5, 5, 10, 0.8),
-      0 24px 60px rgba(0, 0, 0, 0.45);
+      inset 0 1px 0 color-mix(in srgb, var(--aura-accent, #ffffff) 14%, rgba(255, 255, 255, 0.07)),
+      0 12px 32px rgba(0, 0, 0, 0.35);
+    transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+  }
+
+  [data-density="compact"] .panel {
+    padding: 0.875rem;
+  }
+
+  [data-motion="reduced"] *,
+  [data-motion="reduced"] *::before,
+  [data-motion="reduced"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 1000px rgba(14, 14, 22, 0.92) inset;
+    -webkit-text-fill-color: #f8fafc;
+    caret-color: #f8fafc;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  .panel:hover {
+    border-color: color-mix(in srgb, var(--aura-accent, var(--color-ancient)) 26%, var(--color-hairline));
+  }
+
+  .spotlight-card {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .spotlight-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    background: radial-gradient(
+      360px circle at var(--mx, 50%) var(--my, 50%),
+      color-mix(in srgb, var(--color-ancient) 12%, transparent),
+      transparent 70%
+    );
+  }
+
+  .spotlight-card:hover::before {
+    opacity: 1;
+  }
+
+  .spotlight-card:hover {
+    border-color: color-mix(in srgb, var(--aura-accent, var(--color-ancient)) 36%, transparent);
+  }
+
+  .shimmer-accept {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .shimmer-accept::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      105deg,
+      transparent 35%,
+      color-mix(in srgb, var(--aura-accent, var(--color-cosmic)) 22%, transparent) 50%,
+      transparent 65%
+    );
+    transform: translateX(-100%);
+    animation: accept-sweep 1.1s cubic-bezier(0.22, 1, 0.36, 1) 1 forwards;
+  }
+
+  @keyframes accept-sweep {
+    to { transform: translateX(100%); }
+  }
+
+  .ambient-grid {
+    background-image:
+      linear-gradient(to right, rgba(200, 169, 107, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(200, 169, 107, 0.045) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, #000 10%, transparent 80%);
+    -webkit-mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, #000 10%, transparent 80%);
+  }
+
+  .ambient-aura {
+    position: absolute;
+    border-radius: 9999px;
+    filter: blur(90px);
+    will-change: transform;
+  }
+
+  .ambient-aura-mystic {
+    top: -14%;
+    left: 6%;
+    width: 46vw;
+    height: 46vw;
+    max-width: 640px;
+    max-height: 640px;
+    background: radial-gradient(circle, var(--aura-secondary), transparent 68%);
+    animation: ambient-drift-a 28s ease-in-out infinite alternate;
+  }
+
+  .ambient-aura-ancient {
+    top: -8%;
+    right: -6%;
+    width: 40vw;
+    height: 40vw;
+    max-width: 560px;
+    max-height: 560px;
+    background: radial-gradient(circle, var(--aura-primary), transparent 68%);
+    animation: ambient-drift-b 34s ease-in-out infinite alternate;
+  }
+
+  .ambient-aura-cosmic {
+    bottom: -18%;
+    left: 32%;
+    width: 44vw;
+    height: 44vw;
+    max-width: 600px;
+    max-height: 600px;
+    background: radial-gradient(circle, color-mix(in srgb, var(--color-cosmic) 10%, transparent), transparent 70%);
+    animation: ambient-drift-c 24s ease-in-out infinite alternate;
+  }
+
+  @keyframes ambient-drift-a {
+    from { transform: translate3d(0, 0, 0) scale(1); }
+    to { transform: translate3d(4%, 6%, 0) scale(1.06); }
+  }
+
+  @keyframes ambient-drift-b {
+    from { transform: translate3d(0, 0, 0) scale(1); }
+    to { transform: translate3d(-5%, 4%, 0) scale(0.95); }
+  }
+
+  @keyframes ambient-drift-c {
+    from { transform: translate3d(0, 0, 0) scale(1); }
+    to { transform: translate3d(3%, -5%, 0) scale(1.05); }
+  }
+
+  .skeleton-shimmer {
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.04) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.6s ease-in-out infinite;
   }
 
   .glow-mystic {
@@ -72,6 +271,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ambient-aura,
+  .ambient-aura-mystic,
+  .ambient-aura-ancient,
+  .ambient-aura-cosmic {
+    animation: none !important;
+  }
   *,
   *::before,
   *::after {
@@ -84,25 +289,7 @@
 
 /* ---------- Visual polish ---------- */
 body {
-  background:
-    radial-gradient(1100px 560px at 12% -8%, color-mix(in srgb, var(--color-mystic) 20%, transparent), transparent 62%),
-    radial-gradient(900px 480px at 100% 6%, color-mix(in srgb, var(--color-ancient) 11%, transparent), transparent 58%),
-    var(--color-void);
-  background-attachment: fixed;
-}
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0.5;
-  background-image:
-    radial-gradient(1px 1px at 20px 30px, rgba(255, 255, 255, 0.6) 50%, transparent 51%),
-    radial-gradient(1px 1px at 130px 90px, rgba(200, 169, 107, 0.6) 50%, transparent 51%),
-    radial-gradient(1.5px 1.5px at 200px 170px, rgba(255, 255, 255, 0.5) 50%, transparent 51%);
-  background-size: 240px 220px;
-  animation: twinkle 6s ease-in-out infinite alternate;
+  background: transparent;
 }
 #root { position: relative; z-index: 1; }
 @keyframes twinkle { from { opacity: 0.25; } to { opacity: 0.6; } }
@@ -136,11 +323,6 @@ body::before {
 .accent-glow { box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 28%, transparent); }
 
 .tree-arcana-header > .progression-identity { align-self: start; }
-.tree-node > .progression-identity { width: 22px; height: 22px; }
-.tree-node > .progression-identity .progression-identity-image { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--identity-accent) 30%, transparent)); }
-.tree-node-name { grid-column: 3; }
-.tree-node-state { grid-column: 4; }
-.tree-node > .progression-identity + .tree-node-name { grid-column: 3; }
 .arcana-sanctum-link > .progression-identity { margin-bottom: 4px; }
 .beast-gate-art > .progression-identity, .human-gate-art > .progression-identity, .sage-gate-art > .progression-identity { width: 70px; height: 90px; }
 .beast-realm-hero > .progression-identity, .human-realm-hero > .progression-identity { width: 140px; height: 140px; }
@@ -193,27 +375,28 @@ body::before {
 
 /* ---------- World Chamber shell ---------- */
 .world-layout {
-  --world-bg: #090812;
-  --world-panel: #171322;
-  --world-gold: #c6a15b;
+  --world-bg: var(--aura-base, var(--color-surface-base));
+  --world-panel: var(--color-surface-elevated);
+  --world-gold: var(--aura-accent, var(--color-ancient));
   --world-highlight: #e8c778;
-  --world-copy: #f0e6d3;
-  --world-muted: #9c91a1;
+  --world-copy: var(--color-ink);
+  --world-muted: var(--color-muted);
   min-height: 100dvh;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr) 248px;
-  background:
-    radial-gradient(800px 500px at 48% 0%, rgba(86, 54, 140, .22), transparent 70%),
-    linear-gradient(135deg, rgba(14, 11, 28, .96), rgba(7, 7, 15, .98));
+  background: transparent;
   color: var(--world-copy);
 }
 .world-sidebar {
   position: sticky;
   top: 0;
   height: 100dvh;
-  padding: 32px 18px;
-  border-right: 1px solid rgba(198, 161, 91, .2);
-  background: rgba(11, 9, 20, .78);
+  padding: 28px 18px;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(11, 9, 20, 0.68);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   z-index: 20;
 }
 .world-sidebar-toggle {
@@ -251,17 +434,18 @@ body::before {
 .world-brand strong { font-size: 15px; }
 .world-brand small { font-size: 9px; color: var(--world-muted); letter-spacing: .38em; margin-top: 3px; }
 .world-brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--world-gold); border-radius: 50%; font-size: 14px; }
-.world-nav-group { margin-bottom: 27px; }
+.world-nav-group { margin-bottom: 18px; }
 .world-nav-label, .world-eyebrow { margin: 0 10px 9px; color: var(--world-gold); font-size: 10px; text-transform: uppercase; letter-spacing: .2em; }
 .world-nav-item { position: relative; display: flex; align-items: center; gap: 12px; padding: 9px 10px; color: var(--world-muted); text-decoration: none; transition: .2s ease; }
 .world-nav-item:hover, .world-nav-item.is-active { color: var(--world-copy); }
-.world-nav-item.is-active::before { content: ''; position: absolute; inset: 3px 0; border-left: 1px solid var(--world-highlight); border-right: 1px solid rgba(198,161,91,.25); background: linear-gradient(90deg, rgba(198,161,91,.12), transparent); pointer-events: none; }
 .world-nav-glyph { width: 21px; color: var(--world-gold); text-align: center; font-size: 17px; }
 .world-nav-item strong, .world-nav-item small { display: block; position: relative; }
 .world-nav-item strong { font: 13px var(--font-display); }
 .world-nav-item small { margin-top: 2px; font-size: 10px; color: inherit; opacity: .7; }
 .world-stage { min-width: 0; }
-.world-header { display: flex; align-items: center; height: 76px; padding: 0 34px; border-bottom: 1px solid rgba(198,161,91,.14); }
+.world-header { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; min-height: 56px; height: 56px; padding: 0 28px; transition: background-color 220ms ease, border-color 220ms ease, backdrop-filter 220ms ease; }
+.world-header.is-at-top { background: rgba(9, 8, 12, 0.35); border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.world-header.is-scrolled { background: rgba(9, 8, 12, 0.85); border-bottom: 1px solid rgba(252, 211, 77, 0.14); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 .world-header-spacer { flex: 1; }
 .world-notification { position: relative; border: 0; background: none; color: var(--world-gold); font-size: 23px; cursor: pointer; margin-right: 22px; }
 .world-notification span { position: absolute; top: 3px; right: 1px; width: 5px; height: 5px; border-radius: 50%; background: #d78a64; }
@@ -270,7 +454,7 @@ body::before {
 .world-header-seeker strong { font-size: 12px; font-family: var(--font-display); }
 .world-header-seeker small { font-size: 10px; color: var(--world-muted); }
 .world-avatar { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--world-gold); border-radius: 50%; color: var(--world-highlight); }
-.world-content { max-width: 1180px; margin: 0 auto; padding: 54px 38px 80px; }
+.world-content { max-width: 1120px; width: 100%; min-width: 0; margin: 0 auto; padding: 36px 32px 64px; }
 .world-hero { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 42px; }
 .world-hero h1 { margin: 5px 0 8px; color: var(--world-copy); font: 400 clamp(30px, 4vw, 48px) var(--font-display); letter-spacing: .035em; text-transform: uppercase; }
 .world-hero p:last-child { margin: 0; color: var(--world-muted); font-size: 15px; }
@@ -307,9 +491,19 @@ body::before {
 .quest-slot span { grid-row: span 2; color: var(--world-gold); font-size: 10px; text-transform: uppercase; }
 .quest-slot strong { color: var(--world-copy); font: 13px var(--font-display); }
 .quest-slot small { overflow: hidden; color: var(--world-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.seeker-panel { position: sticky; top: 0; height: 100dvh; padding: 80px 24px 30px; border-left: 1px solid rgba(198,161,91,.2); background: rgba(12,10,22,.55); }
-.seeker-panel.is-collapsed { width: 40px; padding: 80px 0 0; }
-.seeker-collapse { position: absolute; top: 84px; left: -13px; width: 25px; height: 25px; border: 1px solid var(--world-gold); border-radius: 50%; color: var(--world-gold); background: #110e1c; cursor: pointer; }
+.seeker-panel {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  min-width: 0;
+  padding: 28px 22px 30px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(12, 10, 22, 0.56);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.seeker-panel.is-collapsed { width: 56px; padding: 28px 8px 0; }
 .seeker-crest { display: grid; place-items: center; width: 78px; height: 78px; margin: 0 auto 20px; border: 1px solid var(--world-gold); border-radius: 50%; color: var(--world-highlight); font-size: 31px; box-shadow: 0 0 35px rgba(198,161,91,.16); }
 .seeker-panel .world-eyebrow { margin-left: 0; text-align: center; }
 .seeker-name { margin: 0; text-align: center; color: var(--world-copy); font: 22px var(--font-display); }
@@ -321,9 +515,8 @@ body::before {
 .attribute-list { display: grid; gap: 11px; }
 .attribute-row { display: flex; justify-content: space-between; color: var(--world-muted); font-size: 12px; }
 .attribute-row strong { color: var(--world-copy); font-weight: 500; }
-.milestone-box { margin-top: 30px; padding: 13px; border: 1px solid rgba(198,161,91,.2); background: rgba(198,161,91,.05); }
-.milestone-box span, .milestone-box strong { display: block; }
-.milestone-box span { margin-bottom: 5px; color: var(--world-gold); font-size: 10px; text-transform: uppercase; letter-spacing: .12em; }
+.milestone-box { margin-top: 24px; padding: 13px; border: 1px solid rgba(198,161,91,.2); background: rgba(198,161,91,.05); border-radius: 10px; }
+.milestone-box > span:first-child { display: block; margin-bottom: 5px; color: var(--world-gold); font-size: 10px; text-transform: uppercase; letter-spacing: .12em; }
 .milestone-box strong { color: var(--world-copy); font: 12px var(--font-display); }
 .world-menu { border: 0; background: none; color: var(--world-gold); font-size: 23px; }
 .world-scrim { position: fixed; inset: 0; z-index: 19; border: 0; background: rgba(0,0,0,.65); }
@@ -497,22 +690,22 @@ body::before {
   box-shadow: 0 0 30px rgba(198,161,91,.16);
 }
 .chamber-introduction h1 {
-  margin: 10px 0 14px;
+  margin: 8px 0 10px;
   color: var(--world-copy);
-  font: 400 clamp(38px, 5vw, 68px) var(--font-display);
-  letter-spacing: .045em;
-  line-height: .98;
+  font: 400 clamp(1.875rem, 3.2vw, 3rem) var(--font-display);
+  letter-spacing: .04em;
+  line-height: 1.12;
   text-transform: uppercase;
 }
 .introduction-copy { max-width: 590px; margin: 0; color: var(--chamber-muted); font-size: 16px; line-height: 1.65; }
-.chamber-section { position: relative; border: 1px solid var(--chamber-line); background: linear-gradient(135deg, rgba(20,17,31,.96), rgba(11,10,19,.78)); }
-.chamber-section::before { content: ''; position: absolute; inset: 7px; border: 1px solid var(--chamber-soft-line); pointer-events: none; }
+.chamber-section { position: relative; border: 1px solid rgba(252, 211, 77, 0.12); background: rgba(15, 12, 22, 0.75); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: inset 0 1px 0 rgba(255, 232, 175, 0.06); }
+.chamber-section::before { content: ''; position: absolute; inset: 7px; border: 1px solid rgba(255, 255, 255, 0.03); pointer-events: none; }
 .chamber-section-heading { position: relative; z-index: 1; display: flex; justify-content: space-between; gap: 20px; align-items: start; padding: 25px 28px 0; }
 .chamber-section-heading h2 { margin: 4px 0 0; color: var(--world-copy); font: 400 clamp(20px, 2.4vw, 29px) var(--font-display); letter-spacing: .03em; }
 .chamber-coordinate, .gate-index { color: var(--world-gold); font: 12px var(--font-display); letter-spacing: .18em; }
 .arcana-sanctums { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin: 25px 16px 16px; background: var(--chamber-line); }
-.arcana-sanctum { --arcana-color: var(--world-gold); min-width: 0; padding: 20px 20px 18px; background: #100e19; transition: background .2s, box-shadow .2s; }
-.arcana-sanctum:hover, .arcana-sanctum.is-current { background: #171322; box-shadow: inset 0 0 35px var(--arcana-glow); }
+.arcana-sanctum { --arcana-color: var(--world-gold); min-width: 0; padding: 20px 20px 18px; background: rgba(15, 12, 22, 0.72); border: 1px solid rgba(252, 211, 77, 0.1); transition: background .2s, box-shadow .25s, border-color .25s; }
+.arcana-sanctum:hover, .arcana-sanctum.is-current { background: rgba(23, 19, 34, 0.85); border-color: color-mix(in srgb, var(--arcana-color) 45%, transparent); box-shadow: inset 0 0 32px var(--arcana-glow), 0 0 24px -10px var(--arcana-glow); }
 .arcana-beast { --arcana-color: #d06b4d; --arcana-glow: rgba(208,107,77,.14); }
 .arcana-human { --arcana-color: #c6a15b; --arcana-glow: rgba(198,161,91,.12); }
 .arcana-sage { --arcana-color: #72baca; --arcana-glow: rgba(114,186,202,.13); }
@@ -571,7 +764,11 @@ body::before {
 .quest-slot { display: grid; grid-template-columns: 72px 1fr; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--chamber-soft-line); }
 .quest-slot > span { grid-row: span 2; color: var(--world-gold); font-size: 10px; text-transform: uppercase; letter-spacing: .1em; }
 .quest-slot strong { color: var(--world-copy); font: 14px var(--font-display); }
-.quest-slot small { color: var(--chamber-muted); font-size: 11px; line-height: 1.4; }
+.quest-slot small { color: var(--chamber-muted); font-size: 11px; line-height: 1.45; white-space: normal; }
+@media (min-width: 1081px) {
+  .progress-meter-level { display: none; }
+  .progress-strip .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .quest-panel .text-link { position: relative; z-index: 1; margin-left: 28px; }
 .milestone-panel { display: flex; gap: 15px; align-items: center; margin-top: 18px; padding: 18px 28px; border: 1px solid var(--chamber-line); background: rgba(198,161,91,.05); }
 .milestone-rune { color: var(--world-highlight); font-size: 24px; }
@@ -615,19 +812,21 @@ body::before {
 .tree-legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 13px 18px; border: 1px solid rgba(198,161,91,.18); color: var(--world-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .1em; }
 .tree-legend span { display: inline-flex; gap: 7px; align-items: center; }
 .tree-legend i { display: block; width: 9px; height: 9px; border: 1px solid currentColor; border-radius: 50%; }
-.legend-locked { opacity: .48; }
+.legend-locked { opacity: .55; }
+.legend-locked i { border-style: dashed; }
 .legend-available { color: #b7d6df; }
-.legend-active { color: var(--world-highlight); }
+.legend-current, .legend-active { color: var(--world-highlight); }
 .legend-completed { color: #d3b26e; }
-.legend-mastered { color: #8ed3dc; }
-.legend-active i { box-shadow: 0 0 10px currentColor; }
-.legend-mastered i { background: currentColor; box-shadow: 0 0 12px currentColor; }
-.world-tree-map { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 22px; padding: 70px 20px 34px; border: 1px solid rgba(198,161,91,.28); overflow: hidden; background: radial-gradient(ellipse at 50% 3%, rgba(86,54,140,.28), transparent 42%), linear-gradient(135deg, rgba(15,12,25,.98), rgba(7,7,14,.98)); }
-.world-tree-map::before, .world-tree-map::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: linear-gradient(rgba(198,161,91,.45), transparent 80%); opacity: .5; }
-.world-tree-map::after { top: 66px; width: 70%; height: 1px; left: 15%; bottom: auto; background: linear-gradient(90deg, transparent, var(--world-gold), transparent); }
-.tree-origin-marker { position: absolute; z-index: 1; top: 15px; left: 50%; display: grid; gap: 4px; justify-items: center; transform: translateX(-50%); color: var(--world-gold); font: 10px var(--font-display); letter-spacing: .2em; }
-.tree-origin-marker i { display: block; width: 12px; height: 12px; border: 1px solid var(--world-highlight); border-radius: 50%; box-shadow: 0 0 16px rgba(232,199,120,.5); }
-.tree-direction { position: absolute; top: 50px; left: 0; right: 0; z-index: 2; display: flex; justify-content: space-around; color: var(--world-muted); font: 9px var(--font-display); letter-spacing: .2em; opacity: .7; }
+.legend-mastered { color: #fde68a; }
+.legend-current i, .legend-active i { background: currentColor; box-shadow: 0 0 10px currentColor; }
+.legend-completed i { background: currentColor; }
+.legend-mastered i { background: #fde68a; box-shadow: 0 0 12px #fde68a; transform: rotate(45deg); border-radius: 2px; }
+.world-tree-map { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 22px; padding: 108px 20px 34px; border: 1px solid rgba(198,161,91,.28); border-radius: 16px; overflow: hidden; background: radial-gradient(ellipse at 50% 3%, rgba(86,54,140,.28), transparent 42%), linear-gradient(135deg, rgba(15,12,25,.98), rgba(7,7,14,.98)); }
+.world-tree-map::before { content: ''; position: absolute; left: 50%; top: 50px; height: 16px; width: 1px; background: linear-gradient(rgba(198,161,91,.65), rgba(198,161,91,.35)); }
+.world-tree-map::after { content: ''; position: absolute; top: 66px; left: 16.6667%; width: 66.6667%; height: 1px; background: linear-gradient(90deg, rgba(198,161,91,.35), rgba(198,161,91,.55), rgba(198,161,91,.35)); }
+.tree-origin-marker { position: absolute; z-index: 2; top: 16px; left: 50%; display: grid; gap: 6px; justify-items: center; transform: translateX(-50%); color: var(--world-gold); font: 10px var(--font-display); letter-spacing: .24em; padding: 4px 12px; }
+.tree-origin-marker i { display: block; width: 12px; height: 12px; border: 1px solid var(--world-highlight); border-radius: 50%; background: rgba(232,199,120,0.2); box-shadow: 0 0 16px rgba(232,199,120,.55); }
+.tree-direction { position: absolute; top: 76px; left: 20px; right: 20px; z-index: 2; display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; text-align: center; color: var(--world-muted); font: 9px var(--font-display); letter-spacing: .22em; opacity: .8; }
 .tree-direction i { display: none; }
 .tree-arcana { position: relative; z-index: 1; min-width: 0; padding: 18px 14px 20px; border: 1px solid rgba(198,161,91,.16); background: rgba(10,9,17,.7); }
 .tree-arcana-beast { --tree-accent: #d06b4d; --tree-glow: rgba(208,107,77,.18); }
@@ -639,22 +838,24 @@ body::before {
 .tree-arcana-header h2 { margin: 3px 0 0; color: var(--world-copy); font: 20px var(--font-display); }
 .tree-arcana-header p:last-child { display: none; }
 .tree-arcana-count { color: var(--tree-accent); font: 11px var(--font-display); }
-.tree-gates { position: relative; display: grid; gap: 0; margin: 18px 0 16px; padding: 0; list-style: none; }
-.tree-gates::before { content: ''; position: absolute; top: 14px; bottom: 14px; left: 17px; width: 1px; background: linear-gradient(var(--tree-accent), color-mix(in srgb, var(--tree-accent) 18%, transparent)); opacity: .65; }
-.tree-gate { position: relative; padding-bottom: 9px; }
-.tree-node { position: relative; z-index: 1; display: grid; grid-template-columns: 27px 22px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 42px; padding: 7px 8px; border: 1px solid rgba(255,255,255,.09); color: var(--world-muted); text-decoration: none; background: rgba(14,12,23,.9); transition: transform .2s, border-color .2s, background .2s, box-shadow .2s; }
-.tree-node:hover, .tree-node:focus-visible { transform: translateX(4px); border-color: var(--tree-accent); background: rgba(255,255,255,.05); outline: none; }
-.tree-node-number { color: var(--tree-accent); font: 10px var(--font-display); }
-.tree-node-glyph { color: var(--tree-accent); font-size: 14px; text-align: center; }
-.tree-node-name { min-width: 0; overflow: hidden; color: var(--world-copy); font: 12px var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
-.tree-node-state { color: var(--world-muted); font-size: 9px; text-transform: uppercase; letter-spacing: .05em; }
-.tree-connection { position: absolute; left: 17px; bottom: 0; width: 1px; height: 9px; background: var(--tree-accent); opacity: .45; }
-.tree-gate-locked .tree-node { opacity: .4; cursor: not-allowed; }
-.tree-gate-active .tree-node { border-color: var(--tree-accent); box-shadow: 0 0 18px var(--tree-glow), inset 3px 0 var(--tree-accent); }
-.tree-gate-active .tree-node-glyph { text-shadow: 0 0 10px var(--tree-accent); }
-.tree-gate-completed .tree-node { border-color: color-mix(in srgb, var(--tree-accent) 42%, transparent); }
-.tree-gate-mastered .tree-node { border-color: var(--tree-accent); box-shadow: 0 0 20px var(--tree-glow); }
-.tree-gate-mastered .tree-node-glyph { text-shadow: 0 0 12px var(--tree-accent); }
+.tree-gates { position: relative; display: grid; gap: 10px; margin: 18px 0 16px; padding: 0; list-style: none; }
+.tree-gate { position: relative; padding-bottom: 0; }
+.tree-gate-art .progression-identity { width: 100%; height: 100%; }
+.tree-gate-art .progression-identity-image { width: 100%; height: 100%; object-fit: cover; }
+.tree-gate-art .progression-identity-fallback { font-size: 1.875rem; line-height: 1; display: grid; place-items: center; width: 100%; height: 100%; }
+.tree-node { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.09); color: var(--world-muted); text-decoration: none; background: rgba(14,12,23,.9); transition: transform .2s, border-color .2s, background .2s, box-shadow .2s; }
+.tree-node:hover, .tree-node:focus-visible { transform: translateX(3px); border-color: var(--tree-accent); background: rgba(255,255,255,.05); outline: none; }
+.tree-node-name { min-width: 0; color: var(--world-copy); font: 12.5px var(--font-display); line-height: 1.3; white-space: normal; }
+.tree-node-state { color: var(--world-muted); font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
+
+.tree-gate-locked .tree-node { opacity: .45; cursor: not-allowed; border-style: dashed; border-color: rgba(255, 255, 255, 0.18); }
+.tree-gate-available .tree-node { border-color: color-mix(in srgb, var(--tree-accent) 45%, transparent); }
+.tree-gate-available .tree-node:hover { transform: translateY(-1px) scale(1.02); }
+.tree-gate-current .tree-node, .tree-gate-active .tree-node { border-color: var(--aura-accent, var(--tree-accent)); box-shadow: 0 0 18px var(--tree-glow), inset 3px 0 var(--aura-accent, var(--tree-accent)); }
+.tree-gate-current .tree-node-glyph, .tree-gate-active .tree-node-glyph { text-shadow: 0 0 10px var(--tree-accent); }
+.tree-gate-completed .tree-node { border-color: color-mix(in srgb, var(--tree-accent) 55%, transparent); background: color-mix(in srgb, var(--tree-accent) 6%, transparent); }
+.tree-gate-mastered .tree-node { border-color: #fde68a; box-shadow: 0 0 22px rgba(253, 230, 138, 0.25); }
+.tree-gate-mastered .tree-node-glyph { color: #fde68a; text-shadow: 0 0 12px #fde68a; }
 .tree-realm-link { display: inline-flex; gap: 8px; color: var(--tree-accent); font-size: 10px; text-decoration: none; text-transform: uppercase; letter-spacing: .1em; }
 .tree-realm-link:hover { color: var(--world-copy); }
 .tree-footnote { margin: 15px 0 0; color: var(--world-muted); font-size: 11px; text-align: center; }

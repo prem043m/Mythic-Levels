@@ -7,7 +7,19 @@ const LABEL = { specificity: 'Specific moment', relevance: 'On theme', awareness
 export default function RubricLive({ text, gate, phase, others = [] }) {
   const key = others.join('|')
   const ev = useMemo(() => evaluateReflection(text, { gate, phase, others }), [text, gate, phase, key]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (ev.status === 'none') return <p className="text-xs text-muted">Write about one real moment: what happened, what triggered it, what you did, and what you learned. Acceptance checks for Gate keywords and at least 2 of the stage’s key structure cues (specificity, awareness, learning) — not whether your account is true or its deeper meaning.</p>
+  if (ev.status === 'none') {
+    return (
+      <details className="text-xs text-muted">
+        <summary className="cursor-pointer select-none inline-flex items-center gap-1.5 hover:text-ink transition-colors">
+          <span>How reflections are evaluated</span>
+          <span aria-hidden="true">ⓘ</span>
+        </summary>
+        <p className="mt-1.5 leading-relaxed text-muted">
+          Write about one real moment: what happened, what triggered it, what you did, and what you learned. Reflections are graded across 4 weighted axes — Specificity 30%, Alignment 25%, Honesty 20%, and Depth 25% — by the semantic evaluator (or structured fallback), while server-side math scales XP (0.65×–1.6×) by tier.
+        </p>
+      </details>
+    )
+  }
   return (
     <div>
       <ul className="flex flex-wrap gap-2 text-xs" aria-label="Reflection checklist">

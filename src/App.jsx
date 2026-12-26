@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { MotionConfig } from 'framer-motion'
-import { HashRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom'
+import { HashRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { GATE_THEME_PRESETS, resolveGateTheme, themeStyleVars } from '@/lib/gateThemes'
 import { useGameStore } from '@/store/useGameStore'
-import { Panel, Btn } from '@/components/ui'
+import { Panel, Btn, ErrorBoundary } from '@/components/ui'
+import AmbientBackdrop from '@/components/AmbientBackdrop'
 import Home from '@/pages/Home'
 import Awakening from '@/pages/Awakening'
 import Dashboard from '@/pages/Dashboard'
@@ -43,19 +45,47 @@ function Shell() {
   return (
     <>
       {saveError && <p role="alert" className="bg-ember/20 text-ember text-center text-sm py-2">Progress could not be saved to this browser. Export your save from Profile.</p>}
-      <WorldLayout><Outlet /></WorldLayout>
+      <WorldLayout><ErrorBoundary><Outlet /></ErrorBoundary></WorldLayout>
     </>
+  )
+}
+
+function ThemedRoot({ children }) {
+  const location = useLocation()
+  const [previewId, setPreviewId] = useState(null)
+  useEffect(() => {
+    setPreviewId(null)
+  }, [location.pathname])
+  useEffect(() => {
+    const onPreview = (e) => setPreviewId(e.detail || null)
+    window.addEventListener('mythic:theme-preview', onPreview)
+    return () => window.removeEventListener('mythic:theme-preview', onPreview)
+  }, [])
+  const theme = (previewId && GATE_THEME_PRESETS[previewId]) || resolveGateTheme(location.pathname)
+  return (
+    <div className="aura-theme-root min-h-dvh" data-gate-theme={theme.id} style={themeStyleVars(theme)}>
+      <AmbientBackdrop />
+      {children}
+    </div>
   )
 }
 
 export default function App() {
   const load = useGameStore((s) => s.load)
   const status = useGameStore((s) => s.status)
+  const authToken = useGameStore((s) => s.auth?.token)
+  const refreshServerProgression = useGameStore((s) => s.refreshServerProgression)
   const loadPlayerSave = shouldLoadPlayerSave(window.location.hash, isDevelopment)
   useEffect(() => { if (loadPlayerSave) load() }, [load, loadPlayerSave])
+  useEffect(() => {
+    if (status === 'ready' && authToken) {
+      void refreshServerProgression()
+    }
+  }, [status, authToken, refreshServerProgression])
   return (
     <MotionConfig reducedMotion="user">
     <HashRouter>
+      <ThemedRoot>
       <Routes>
         {isDevelopment && <Route path="/evaluation-test" element={<Suspense fallback={<p className="p-8 text-muted">Opening evaluation lab…</p>}><EvaluationLab /></Suspense>} />}
         <Route path="/" element={status === 'ready' ? <Navigate to="/dashboard" replace /> : <Home />} />
@@ -81,6 +111,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </ThemedRoot>
     </HashRouter>
     </MotionConfig>
   )

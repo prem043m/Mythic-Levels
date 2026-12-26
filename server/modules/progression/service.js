@@ -1,3 +1,4 @@
+import { GoogleGenAI } from '@google/genai'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,13 +9,13 @@ import {
   levelFromXp,
   normalizeLoadedState,
 } from '@/services/progression/engine'
-import { scaleXp } from '@/services/progression/xp'
 import { getGateById, getQuest } from '@/data/catalog'
 import {
   detectDeterministicCopyPaste,
   evaluateJudgeV2Result,
 } from '../../progression/semanticJudgeV2.js'
 import { createGeminiJudgeV2 } from '../../geminiSemanticJudgeV2.js'
+import { scoreDeterministicFallback, scoreFromJudgeV2 } from './scoring.js'
 import { transitionStageAttempt } from './domain/stageAttemptMachine.js'
 
 /**
@@ -190,6 +191,44 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     ? gate.days.find((d) => !gateRecord.days?.[d.day]?.completedAt) || null
     : null
 
+  let ledgerHistory = []
+  try {
+    const ledgerRows = db.prepare(`
+      select id, entry_type, gate_id, quest_id, xp, cp, ap, mp, sp, dp, kp, metadata_json, created_at
+      from reward_ledger
+      where user_id=?
+      order by created_at desc
+      limit 12
+    `).all(userId)
+    ledgerHistory = ledgerRows.map((row) => {
+      let meta = {}
+      try {
+        meta = row.metadata_json ? JSON.parse(row.metadata_json) : {}
+      } catch {
+        meta = {}
+      }
+      return {
+        id: row.id,
+        entryType: row.entry_type,
+        gateId: row.gate_id,
+        questId: row.quest_id,
+        xp: Number(row.xp) || 0,
+        cp: Number(row.cp) || 0,
+        ap: Number(row.ap) || 0,
+        mp: Number(row.mp) || 0,
+        sp: Number(row.sp) || 0,
+        dp: Number(row.dp) || 0,
+        kp: Number(row.kp) || 0,
+        tier: meta.tier || null,
+        overallScore: typeof meta.overallScore === 'number' ? meta.overallScore : null,
+        checkedBy: meta.checkedBy || (meta.semanticStatus === 'SEMANTIC_SCORED' ? 'semantic' : 'keywords'),
+        createdAt: row.created_at,
+      }
+    })
+  } catch {
+    ledgerHistory = []
+  }
+
   return {
     dateKey,
     revision,
@@ -198,6 +237,7 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     serverProgression: isServerProgressionEnabled(env),
     semanticRewards: isSemanticRewardsEnabled(env),
     semanticGates: getSemanticGatesStatus({ db, userId, env }),
+    ledgerHistory,
     player: {
       level: levelFromXp(state.player?.xp || 0),
       xp: state.player?.xp || 0,
@@ -217,6 +257,95 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     ...(isServerProgressionEnabled(env)
       ? { state: { player: state.player, progress: state.progress } }
       : {}),
+  }
+}
+
+export async function getProgressionHealth({
+  db,
+  userId,
+  env = process.env,
+  getSemanticProvider = null,
+  approvalOverride = false,
+  ping = false,
+} = {}) {
+  const gates = getSemanticGatesStatus({ db, userId, env, approvalOverride })
+  const gateMap = Object.fromEntries(gates.map((g) => [g.id, g.ok]))
+  const approvalsOk = Boolean(gateMap.approvals)
+  const flagOk = Boolean(gateMap.semanticRewards)
+  const keyOk = Boolean(gateMap.keyConfigured)
+  const consentOk = Boolean(gateMap.consent)
+
+  const evaluator = approvalsOk && flagOk && keyOk && consentOk
+    ? { status: 'live', mode: 'gemini', label: 'Gemini Live' }
+    : !consentOk
+      ? { status: 'off', mode: 'structured', label: 'Off' }
+      : { status: 'fallback', mode: 'structured', label: 'Structured Check' }
+
+  let hasPersonalization = false
+  if (db && userId) {
+    try {
+      const row = db.prepare('select state_json from progression_state where user_id=?').get(userId)
+      const saveRow = !row ? db.prepare('select state from saves where user_id=?').get(userId) : null
+      const parsed = row?.state_json ? JSON.parse(row.state_json) : saveRow?.state ? JSON.parse(saveRow.state) : null
+      hasPersonalization = Boolean(
+        parsed?.profile?.shadow
+        || parsed?.profile?.primaryGoal
+        || parsed?.player?.primaryGoal
+        || (Array.isArray(parsed?.profile?.focusAreas) && parsed.profile.focusAreas.length > 0),
+      )
+    } catch {
+      hasPersonalization = false
+    }
+  }
+
+  const questGenerator = hasPersonalization
+    ? { status: 'live', label: 'Personalized' }
+    : { status: 'local', label: 'Local Template' }
+
+  let pingResult = null
+  if (ping) {
+    const rawProvider = typeof getSemanticProvider === 'function' ? getSemanticProvider() : null
+    const apiKey = typeof env?.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : ''
+    const model = typeof env?.GEMINI_MODEL === 'string' && env.GEMINI_MODEL.trim() ? env.GEMINI_MODEL.trim() : 'gemini-3.5-flash-lite'
+    const startedAt = Date.now()
+    if (rawProvider && typeof rawProvider.ping === 'function') {
+      try {
+        await rawProvider.ping()
+        pingResult = { ok: true, latencyMs: Math.max(1, Date.now() - startedAt), errorCode: null }
+      } catch {
+        pingResult = { ok: false, latencyMs: Math.max(1, Date.now() - startedAt), errorCode: 'PROVIDER_UNAVAILABLE' }
+      }
+    } else if (!apiKey) {
+      pingResult = { ok: false, latencyMs: 0, errorCode: 'NOT_CONFIGURED' }
+    } else {
+      try {
+        const client = new GoogleGenAI({ apiKey, httpOptions: { timeout: 10000, retryOptions: { attempts: 1 } } })
+        await client.models.generateContent({
+          model,
+          contents: 'ok',
+          config: { maxOutputTokens: 1, temperature: 0 },
+        })
+        pingResult = { ok: true, latencyMs: Math.max(1, Date.now() - startedAt), errorCode: null }
+      } catch (err) {
+        const status = err?.status || err?.code
+        const errorCode = status === 429
+          ? 'RATE_LIMITED'
+          : status === 401 || status === 403
+            ? 'INVALID_KEY'
+            : status === 404
+              ? 'MODEL_NOT_FOUND'
+              : 'PROVIDER_UNAVAILABLE'
+        pingResult = { ok: false, latencyMs: Math.max(1, Date.now() - startedAt), errorCode }
+      }
+    }
+  }
+
+  return {
+    aiStatus: {
+      evaluator,
+      questGenerator,
+    },
+    ...(pingResult ? { ping: pingResult } : {}),
   }
 }
 
@@ -290,6 +419,19 @@ export async function submitStageServer({
     if (isRevision) attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_NEEDS_REVISION').state
     else if (isReview) attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_REVIEW_REQUIRED').state
 
+    const fields = submission || (reflection ? { reflection } : {})
+    const rubric = scoreDeterministicFallback({
+      fields,
+      reflection,
+      gate: found?.gate || getGateById(gateId),
+      stage: found?.quest || null,
+      alg01Evaluation: alg01Result.evaluation,
+      baseRewards: found?.quest?.rewards,
+      baseAttributes: found?.quest?.attributes,
+      difficulty: currentState.settings?.difficulty || 'standard',
+      forceRevise: true,
+    })
+
     const errStatus = alg01Result.error === 'not-accepted' ? 422 : 400
     const errPayload = {
       ok: false,
@@ -297,6 +439,7 @@ export async function submitStageServer({
       decision: alg01Result.decision || 'REJECTED',
       attemptState,
       evaluation: alg01Result.evaluation || null,
+      rubric,
       rewards: { xp: 0, cp: 0, ap: 0 },
       checkedBy: 'keywords',
       semanticStatus: 'SEMANTIC_SKIPPED',
@@ -352,6 +495,24 @@ export async function submitStageServer({
   let finalRewards = { ...alg01Result.rewards }
   let attemptState = evaluatingState
 
+  const fields = submission || (reflection ? { reflection } : {})
+  const gate = found?.gate || getGateById(gateId)
+  const stage = found?.quest || null
+  const difficulty = currentState.settings?.difficulty || 'standard'
+  const baseRewards = found?.quest?.rewards || {}
+  const baseAttributes = found?.quest?.attributes || {}
+
+  let rubric = scoreDeterministicFallback({
+    fields,
+    reflection,
+    gate,
+    stage,
+    alg01Evaluation: alg01Result.evaluation,
+    baseRewards,
+    baseAttributes,
+    difficulty,
+  })
+
   let semanticConsent = false
   try {
     const sRow = db.prepare('select semantic_consent from user_settings where user_id=?').get(userId)
@@ -376,9 +537,6 @@ export async function submitStageServer({
   } else if (!providerAvailable) {
     semanticStatus = 'SEMANTIC_NOT_CONFIGURED'
   } else {
-    const fields = submission || (reflection ? { reflection } : {})
-    const gate = found?.gate || getGateById(gateId)
-    const stage = found?.quest || null
     const gateRecord = currentState.progress?.gates?.[gateId]
     const others = gate?.days && gateRecord?.days
       ? gate.days.filter((d) => d.id !== questId).map((d) => gateRecord.days[d.day]?.reflection || '')
@@ -388,6 +546,7 @@ export async function submitStageServer({
       // Deterministic pre-model copy-paste detection runs first
       const cp = detectDeterministicCopyPaste({ fields, gate, stage, others })
       let judgeV2Res
+      let rawV2ForRubric
       if (cp.detected) {
         judgeV2Res = {
           verdict: 'needs-revision',
@@ -395,18 +554,26 @@ export async function submitStageServer({
           qualityMul: 0,
           reasonCodes: ['COPY_PASTE'],
         }
+        rawV2ForRubric = { onTopic: false, reasonCodes: ['COPY_PASTE'] }
       } else {
         const judgeV2 = injectedJudgeV2 || createGeminiJudgeV2({ env })
         const rawV2 = await judgeV2.evaluate({ gate, stage, fields })
         judgeV2Res = evaluateJudgeV2Result(rawV2)
+        rawV2ForRubric = rawV2
       }
 
+      rubric = scoreFromJudgeV2(rawV2ForRubric, {
+        baseRewards,
+        baseAttributes,
+        difficulty,
+      })
+
       alg13Category = judgeV2Res.category
-      alg13QualityMul = judgeV2Res.qualityMul
+      alg13QualityMul = rubric.multiplier
       semanticStatus = 'SEMANTIC_SCORED'
       checkedBy = 'semantic'
 
-      if (judgeV2Res.verdict === 'needs-revision') {
+      if (judgeV2Res.verdict === 'needs-revision' || rubric.verdict === 'revise') {
         attemptState = transitionStageAttempt(evaluatingState, 'EVALUATION_NEEDS_REVISION').state
         const revPayload = {
           ok: false,
@@ -415,6 +582,7 @@ export async function submitStageServer({
           attemptState,
           alg13Category,
           alg13QualityMul: 0,
+          rubric,
           rewards: { xp: 0, cp: 0, ap: 0 },
           checkedBy,
           semanticStatus,
@@ -453,18 +621,32 @@ export async function submitStageServer({
           throw err
         }
       } else {
-        const baseXp = found?.quest?.rewards?.xp || 0
-        const difficulty = currentState.settings?.difficulty || 'standard'
-        const baselineXp = scaleXp(baseXp, difficulty)
-        const adjustedXp = Math.round(baselineXp * judgeV2Res.qualityMul)
+        const adjustedXp = rubric.rewards.xp
         if (adjustedXp !== finalRewards.xp) {
-          const deltaXp = adjustedXp - finalRewards.xp
+          const deltaXp = adjustedXp - (finalRewards.xp || 0)
           finalState.player.xp = Math.max(0, (finalState.player.xp || 0) + deltaXp)
           finalRewards.xp = adjustedXp
         }
+        for (const [resKey, val] of Object.entries(rubric.rewards.resources || {})) {
+          if (val > 0) {
+            const prev = Number(finalRewards[resKey]) || 0
+            const delta = val - prev
+            if (delta !== 0) {
+              finalState.player[resKey] = Math.max(0, (finalState.player[resKey] || 0) + delta)
+              finalRewards[resKey] = val
+            }
+          }
+        }
+        if (Object.keys(rubric.rewards.attributes || {}).length > 0) {
+          finalRewards.attributes = { ...rubric.rewards.attributes }
+          finalState.player.attributes = { ...(finalState.player.attributes || {}) }
+          for (const [attr, deltaVal] of Object.entries(rubric.rewards.attributes)) {
+            finalState.player.attributes[attr] = Math.max(0, (Number(finalState.player.attributes[attr]) || 0) + deltaVal)
+          }
+        }
       }
     } catch {
-      // Fallback to ALG-01 rewards with status code
+      // Fallback to ALG-01 rewards with status code and deterministic rubric
       checkedBy = 'keywords'
       semanticStatus = 'SEMANTIC_PROVIDER_UNAVAILABLE'
     }
@@ -474,6 +656,19 @@ export async function submitStageServer({
   const acc = transitionStageAttempt(evaluatingState, 'EVALUATION_ACCEPTED')
   const rew = transitionStageAttempt(acc.state, 'AWARD_REWARD')
   attemptState = rew.state
+
+  const dayNum = found?.quest?.day
+  if (dayNum && finalState.progress?.gates?.[gateId]?.days?.[dayNum]) {
+    finalState.progress.gates[gateId].days[dayNum] = {
+      ...finalState.progress.gates[gateId].days[dayNum],
+      semanticEvaluation: {
+        tier: rubric.tier,
+        overallScore: rubric.overallScore,
+        checkedBy,
+        rubric,
+      },
+    }
+  }
 
   const submissionId = crypto.randomUUID()
   const nowIso = clk.iso()
@@ -496,6 +691,7 @@ export async function submitStageServer({
       kp: finalState.player?.kp || 0,
     },
     evaluation: alg01Result.evaluation || null,
+    rubric,
     alg13Category,
     alg13QualityMul,
     checkedBy,
@@ -538,7 +734,14 @@ export async function submitStageServer({
       Number(finalRewards.sp) || 0,
       Number(finalRewards.dp) || 0,
       Number(finalRewards.kp) || 0,
-      JSON.stringify({ semanticStatus, alg13Category, alg13QualityMul }),
+      JSON.stringify({
+        semanticStatus,
+        alg13Category,
+        alg13QualityMul,
+        tier: rubric.tier,
+        overallScore: rubric.overallScore,
+        checkedBy,
+      }),
       nowIso,
     )
 

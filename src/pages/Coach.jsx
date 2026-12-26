@@ -9,6 +9,7 @@ const gateOf = (p) => `${p.currentArcana}-${String(p.currentGate).padStart(2, '0
 export default function Coach() {
   const { auth, game } = useGameStore()
   const [verified, setVerified] = useState(null)
+  const [sessionExpired, setSessionExpired] = useState(false)
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [thread, setThread] = useState([])
@@ -17,11 +18,23 @@ export default function Coach() {
   useEffect(() => {
     if (!auth) return undefined
     let active = true
-    const refresh = () => api.me().then((r) => active && setVerified(r.ok ? r.verified : false))
+    const refresh = () => api.me().then((r) => {
+      if (!active) return
+      if (r.status === 401 || r.error === 'unauthorized') {
+        setSessionExpired(true)
+        return
+      }
+      setSessionExpired(false)
+      setVerified(r.ok ? r.verified : false)
+    })
     refresh()
     window.addEventListener('focus', refresh)
     return () => { active = false; window.removeEventListener('focus', refresh) }
   }, [auth])
+
+  if (sessionExpired)
+    return <Panel><h1 className="font-display text-2xl text-ancient mb-2">Session expired</h1>
+      <p className="text-muted">Session expired — sign in again. <Link to="/settings" className="underline text-cosmic">Open Settings → Account &amp; Sync</Link>.</p></Panel>
 
   if (!auth)
     return <Panel><h1 className="font-display text-2xl text-ancient mb-2">Coach</h1>

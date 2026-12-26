@@ -33,10 +33,10 @@ export const DIFFICULTY = {
 }
 
 export const AVATARS = [
-  { id: 'lantern', label: 'Lantern', glyph: '✦' },
-  { id: 'beast', label: 'Sigil of the Beast', glyph: '☽' },
-  { id: 'human', label: 'Sigil of the Human', glyph: '☉' },
-  { id: 'sage', label: 'Sigil of the Sage', glyph: '✧' },
-  { id: 'quill', label: 'Quill', glyph: '✐' },
-  { id: 'compass', label: 'Compass', glyph: '🧭' },
+  { id: 'lantern', label: 'Lantern', glyph: '✦', perk: '+Focus on morning reflections' },
+  { id: 'beast', label: 'Sigil of the Beast', glyph: '☽', perk: '+Resolve when meeting urges' },
+  { id: 'human', label: 'Sigil of the Human', glyph: '☉', perk: '+Clarity in daily discipline' },
+  { id: 'sage', label: 'Sigil of the Sage', glyph: '✧', perk: '+Insight in deep trials' },
+  { id: 'quill', label: 'Quill', glyph: '✐', perk: '+Depth in written chronicle' },
+  { id: 'compass', label: 'Compass', glyph: '🧭', perk: '+Steadiness across streaks' },
 ]

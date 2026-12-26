@@ -1,6 +1,6 @@
 import { ATTRIBUTE_IDS, AVATARS, DIFFICULTY, SCHEMA_VERSION } from '@/config/constants'
 import { getArcana, getGateById, getGateByPosition, getQuest } from '@/data/catalog'
-import { createGateProgress, createPlayer, createProgress, createSettings, emptyAttributes } from '@/domain/models'
+import { createGateProgress, createPlayer, createProfile, createProgress, createSettings, emptyAttributes } from '@/domain/models'
 import { evaluateAchievements, evaluateTitles } from '@/services/progression/achievements'
 import { evaluateGateCompletion } from '@/services/progression/mastery'
 import { evaluateSubmission, toEvidence, scaleAttributes, summarize, DECISION } from '@/services/evaluation/engine'
@@ -62,9 +62,18 @@ function classifyQuest(type) {
   }
 }
 
-export function createInitialState(awakening) {
+const PEAK_HOUR_REMINDERS = {
+  dawn: '07:00',
+  midday: '12:30',
+  dusk: '18:00',
+  night: '21:00',
+}
+
+export function createInitialState(awakening = {}) {
   const player = createPlayer(awakening)
-  const settings = createSettings(awakening)
+  const reminderTime = awakening?.reminderTime || PEAK_HOUR_REMINDERS[awakening?.peakHour]
+  const settings = createSettings({ ...awakening, ...(reminderTime ? { reminderTime } : {}) })
+  const profile = createProfile(awakening)
   const progress = createProgress()
   const first = getGateByPosition('beast', 1)
   progress.gates[first.id] = createGateProgress(first.id)
@@ -72,6 +81,7 @@ export function createInitialState(awakening) {
   return {
     schemaVersion: SCHEMA_VERSION,
     player,
+    profile,
     settings,
     progress,
   }
@@ -628,6 +638,14 @@ export function normalizeLoadedState(data) {
       ...data.player,
       attributes: { ...emptyAttributes(), ...data.player.attributes },
     },
+    profile: createProfile({
+      avatar: data.player?.avatar,
+      primaryGoal: data.player?.primaryGoal,
+      improveAreas: data.player?.improveAreas,
+      difficulty: data.settings?.difficulty,
+      dailyDuration: data.settings?.dailyDuration,
+      ...(data.profile || {}),
+    }),
   }
 }
 

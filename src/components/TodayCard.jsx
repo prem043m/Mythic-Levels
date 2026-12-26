@@ -11,10 +11,14 @@ import { ROUTES } from '@/config/routes'
  * @param {() => void} [props.onRetry] - Retry callback for error state
  * @param {string} [props.className]
  */
-export function TodayCard({ viewModel, onRetry, className = '' }) {
+export function TodayCard({ viewModel, onRetry, variant = 'default', className = '' }) {
   const [isWhyOpen, setIsWhyOpen] = useState(false)
 
   if (!viewModel) return null
+
+  const surfaceClass = variant === 'floating'
+    ? 'rounded-2xl backdrop-blur-md bg-black/45 border border-white/15 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.75)]'
+    : 'chamber-section'
 
   const {
     state,
@@ -208,61 +212,63 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
 
   return (
     <section
-      className={`today-card chamber-section ${className}`}
+      className={`today-card ${surfaceClass} p-4 sm:p-5 ${className}`}
       aria-labelledby="today-card-title"
     >
-      <div className="chamber-section-heading">
-        <div className="flex items-center gap-2 flex-wrap">
-          <p className="world-eyebrow mb-0">Your next step</p>
-          <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full text-ink">
-            {chipText}
-          </span>
-          {typeof stageDay === 'number' && (
-            <span className="text-xs text-muted">
-              Stage Day {stageDay}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="world-eyebrow m-0">Your next step</p>
+            <span className="today-chip inline-block px-2.5 py-0.5 text-xs font-semibold rounded-full text-ink">
+              {chipText}
             </span>
+            {typeof stageDay === 'number' && (
+              <span className="text-xs font-mono tabular-nums text-muted">
+                Stage Day {stageDay}
+              </span>
+            )}
+            {typeof estimatedMinutes === 'number' && estimatedMinutes > 0 && (
+              <span
+                className="text-xs font-mono tabular-nums text-muted"
+                aria-label={`Estimated duration ${estimatedMinutes} minutes`}
+              >
+                · ~{estimatedMinutes} min
+              </span>
+            )}
+          </div>
+
+          <h2 id="today-card-title" className="font-display text-xl sm:text-2xl text-ink">
+            {title}
+          </h2>
+
+          {reason && (
+            <p className="today-reason text-sm text-muted leading-relaxed max-w-prose">
+              {reason}
+            </p>
           )}
         </div>
-        {typeof estimatedMinutes === 'number' && estimatedMinutes > 0 && (
-          <span
-            className="text-xs text-muted"
-            aria-label={`Estimated duration ${estimatedMinutes} minutes`}
-          >
-            ~{estimatedMinutes} min
-          </span>
+
+        {primaryAction && (
+          <div className="today-primary-action shrink-0">
+            <Link
+              to={primaryAction.route}
+              className="mythic-button m-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-5 py-2.5 rounded text-sm font-semibold whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] focus-visible:ring-offset-2"
+            >
+              <span>{primaryAction.label}</span>
+              <span aria-hidden="true" className="ml-1.5">→</span>
+            </Link>
+          </div>
         )}
       </div>
 
-      <h2 id="today-card-title" className="font-display text-2xl text-ink mt-2 mb-3">
-        {title}
-      </h2>
-
       {reason && (
-        <p className="today-reason text-sm text-muted mb-5 leading-relaxed">
-          {reason}
-        </p>
-      )}
-
-      {primaryAction && (
-        <div className="today-primary-action mb-4">
-          <Link
-            to={primaryAction.route}
-            className="mythic-button inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-6 py-2.5 rounded text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] focus-visible:ring-offset-2"
-          >
-            <span>{primaryAction.label}</span>
-            <span aria-hidden="true" className="ml-1.5">→</span>
-          </Link>
-        </div>
-      )}
-
-      {reason && (
-        <div className="today-disclosure pt-3 border-t border-white/5">
+        <div className="today-disclosure mt-3 pt-2 border-t border-white/5">
           <button
             type="button"
             onClick={() => setIsWhyOpen((prev) => !prev)}
             aria-expanded={isWhyOpen}
             aria-controls="today-why-content"
-            className="today-why-button inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink min-h-[44px] py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] rounded"
+            className="today-why-button inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink min-h-[44px] py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--atmosphere-accent)] rounded"
           >
             <span>Why this?</span>
             <span aria-hidden="true">{isWhyOpen ? '▴' : '▾'}</span>
@@ -271,7 +277,7 @@ export function TodayCard({ viewModel, onRetry, className = '' }) {
             <div
               id="today-why-content"
               data-testid="today-why-reason"
-              className="mt-2 p-3 rounded bg-white/5 border border-white/10 text-xs text-ink/90 leading-relaxed"
+              className="mt-2 p-3 rounded bg-white/5 border border-white/10 text-xs text-ink/90 leading-relaxed max-w-prose"
             >
               {reason}
             </div>
