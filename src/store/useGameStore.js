@@ -192,6 +192,7 @@ export const useGameStore = create((set, get) => {
   serverProgression: false,
   serverHasSave: false,
   semanticGates: [],
+  ledgerHistory: [],
   commitmentOverview: null,
   commitmentQueue: [],
   commitmentSyncStatus: 'idle',
@@ -258,6 +259,7 @@ export const useGameStore = create((set, get) => {
         serverProgression: enabled,
         serverHasSave: Boolean(res.hasSave),
         semanticGates: Array.isArray(res.semanticGates) ? res.semanticGates : [],
+        ledgerHistory: Array.isArray(res.ledgerHistory) ? res.ledgerHistory : [],
       })
       if (enabled && res.state) {
         get().hydrateServerProgression(res.state)
@@ -673,6 +675,7 @@ export const useGameStore = create((set, get) => {
         serverProgression: false,
         serverHasSave: false,
         semanticGates: [],
+      ledgerHistory: [],
         lastResult: null,
         lastCompletion: null,
         saveSyncPending: false,
@@ -695,6 +698,7 @@ export const useGameStore = create((set, get) => {
       serverProgression: false,
       serverHasSave: false,
       semanticGates: [],
+      ledgerHistory: [],
       sync: { status: 'error', at: null, error: 'Session expired — sign in again.' },
       saveSyncPending: false,
     })

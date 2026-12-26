@@ -191,6 +191,44 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     ? gate.days.find((d) => !gateRecord.days?.[d.day]?.completedAt) || null
     : null
 
+  let ledgerHistory = []
+  try {
+    const ledgerRows = db.prepare(`
+      select id, entry_type, gate_id, quest_id, xp, cp, ap, mp, sp, dp, kp, metadata_json, created_at
+      from reward_ledger
+      where user_id=?
+      order by created_at desc
+      limit 12
+    `).all(userId)
+    ledgerHistory = ledgerRows.map((row) => {
+      let meta = {}
+      try {
+        meta = row.metadata_json ? JSON.parse(row.metadata_json) : {}
+      } catch {
+        meta = {}
+      }
+      return {
+        id: row.id,
+        entryType: row.entry_type,
+        gateId: row.gate_id,
+        questId: row.quest_id,
+        xp: Number(row.xp) || 0,
+        cp: Number(row.cp) || 0,
+        ap: Number(row.ap) || 0,
+        mp: Number(row.mp) || 0,
+        sp: Number(row.sp) || 0,
+        dp: Number(row.dp) || 0,
+        kp: Number(row.kp) || 0,
+        tier: meta.tier || null,
+        overallScore: typeof meta.overallScore === 'number' ? meta.overallScore : null,
+        checkedBy: meta.checkedBy || (meta.semanticStatus === 'SEMANTIC_SCORED' ? 'semantic' : 'keywords'),
+        createdAt: row.created_at,
+      }
+    })
+  } catch {
+    ledgerHistory = []
+  }
+
   return {
     dateKey,
     revision,
@@ -199,6 +237,7 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     serverProgression: isServerProgressionEnabled(env),
     semanticRewards: isSemanticRewardsEnabled(env),
     semanticGates: getSemanticGatesStatus({ db, userId, env }),
+    ledgerHistory,
     player: {
       level: levelFromXp(state.player?.xp || 0),
       xp: state.player?.xp || 0,
@@ -695,7 +734,14 @@ export async function submitStageServer({
       Number(finalRewards.sp) || 0,
       Number(finalRewards.dp) || 0,
       Number(finalRewards.kp) || 0,
-      JSON.stringify({ semanticStatus, alg13Category, alg13QualityMul }),
+      JSON.stringify({
+        semanticStatus,
+        alg13Category,
+        alg13QualityMul,
+        tier: rubric.tier,
+        overallScore: rubric.overallScore,
+        checkedBy,
+      }),
       nowIso,
     )
 

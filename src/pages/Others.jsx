@@ -100,10 +100,43 @@ const RESOURCE_META = [
 
 export function Analytics() {
   const game = useGameStore((s) => s.game)
+  const ledgerHistory = useGameStore((s) => s.ledgerHistory)
   const { player, progress } = game
   const level = levelFromXp(player.xp || 0)
   const streakCurrent = typeof progress.streak === 'object' ? (progress.streak?.current || 0) : (Number(progress.streak) || 0)
   const streakBest = typeof progress.streak === 'object' ? (progress.streak?.best || 0) : 0
+
+  const stageEvalEntries = Object.entries(progress.gates || {}).flatMap(([gateId, rec]) =>
+    Object.entries(rec?.days || {})
+      .filter(([, entry]) => entry?.completedAt && entry?.semanticEvaluation)
+      .map(([dayNum, entry]) => ({
+        id: `${gateId}-day-${dayNum}`,
+        entryType: 'STAGE_REWARD',
+        gateId,
+        questId: `Stage ${dayNum}`,
+        xp: entry.semanticEvaluation?.rubric?.rewards?.xp ?? 0,
+        tier: entry.semanticEvaluation?.tier || null,
+        overallScore: entry.semanticEvaluation?.overallScore ?? null,
+        checkedBy: entry.semanticEvaluation?.checkedBy || 'keywords',
+        createdAt: entry.completedAt,
+      })),
+  )
+
+  const recentRecords = (Array.isArray(ledgerHistory) && ledgerHistory.length > 0
+    ? ledgerHistory.filter((item) => item.entryType === 'STAGE_REWARD')
+    : stageEvalEntries
+  )
+    .slice()
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 8)
+
+  const tierCounts = recentRecords.reduce((acc, row) => {
+    const t = String(row.tier || '').toLowerCase()
+    if (t === 'mythic' || t === 'gold' || t === 'silver' || t === 'bronze') {
+      acc[t] += 1
+    }
+    return acc
+  }, { mythic: 0, gold: 0, silver: 0, bronze: 0 })
   const lowestTwoIds = new Set(
     [...ATTRIBUTES]
       .sort((a, b) => (player.attributes?.[a.id] || 0) - (player.attributes?.[b.id] || 0))
@@ -217,6 +250,52 @@ export function Analytics() {
           <GateWaffleGrid game={game} />
         </Panel>
       </div>
+
+      {/* Trial Performance & Tier History */}
+      <Panel className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <H className="mb-0">Trial Performance &amp; Tier History</H>
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+            {[
+              ['mythic', 'MYTHIC', 'border-purple-400/40 bg-purple-400/10 text-purple-200'],
+              ['gold', 'GOLD', 'border-amber-300/45 bg-amber-300/10 text-amber-200'],
+              ['silver', 'SILVER', 'border-slate-300/35 bg-slate-300/10 text-slate-200'],
+              ['bronze', 'BRONZE', 'border-orange-400/35 bg-orange-400/10 text-orange-200'],
+            ].map(([key, label, tone]) => (
+              <span key={key} className={`rounded-full border px-2 py-0.5 tabular-nums ${tone}`}>
+                {label} {tierCounts[key]}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {recentRecords.length === 0 ? (
+          <p className="text-xs text-muted">Complete a Gate stage to record your tier history and XP ledger.</p>
+        ) : (
+          <ul className="divide-y divide-white/8 text-xs">
+            {recentRecords.map((row) => {
+              const gateName = row.gateId ? (getGateById(row.gateId)?.name || row.gateId) : 'Trial'
+              const tierLabel = row.tier && row.tier !== 'none' ? row.tier.toUpperCase() : 'SEALED'
+              const dateLabel = row.createdAt ? String(row.createdAt).slice(0, 10) : ''
+              return (
+                <li key={row.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-medium text-ink">{gateName}</span>
+                    {row.questId && <span className="text-muted"> · {row.questId}</span>}
+                    {dateLabel && <span className="text-muted font-mono ml-2">{dateLabel}</span>}
+                  </div>
+                  <div className="flex items-center gap-2 font-mono tabular-nums shrink-0">
+                    <span className="rounded border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[11px] text-ink">
+                      {tierLabel}{typeof row.overallScore === 'number' ? ` · ${row.overallScore}/100` : ''}
+                    </span>
+                    <span className="text-amber-200 font-semibold">+{row.xp} XP</span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Panel>
     </div>
   )
 }

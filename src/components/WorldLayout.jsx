@@ -322,7 +322,7 @@ export function SeekerPanel() {
             <AnimatedNumber value={level.toNext - level.intoLevel} />
             <span>XP</span>
           </div>
-          <div className="text-[11px] text-muted">to Level {level.level + 1}</div>
+          <div className="text-[11px] text-muted">remaining</div>
           <div className="h-1 rounded-full bg-white/10 overflow-hidden pt-0" aria-hidden="true">
             <div
               className="h-full rounded-full transition-all duration-300"
