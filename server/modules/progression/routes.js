@@ -9,7 +9,7 @@ export async function handleProgressionRoute({
   clock,
   env = process.env,
   getSemanticProvider = null,
-  approvalOverride = false,
+  approvalOverride = null,
   readJson,
   send,
 }) {
