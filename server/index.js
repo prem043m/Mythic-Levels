@@ -250,7 +250,7 @@ export function createApp({
   commitmentClock = customClock || (() => new Date()),
   commitmentRateLimits = DEFAULT_COMMITMENT_RATE_LIMITS,
   coachProvider: injectedCoachProvider = null,
-  progressionApprovalOverride = false,
+  progressionApprovalOverride = null,
 } = {}) {
   if (process.env.NODE_ENV === 'production') assertEmailConfig()
   sessionTtlSeconds = resolveSessionTtlSeconds(sessionTtlSeconds)
