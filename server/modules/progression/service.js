@@ -62,8 +62,10 @@ export function areSemanticDecisionsApproved(approvalsPath = null) {
   }
 }
 
-export function getSemanticGatesStatus({ db = null, userId = null, env = process.env, approvalOverride = false } = {}) {
-  const approvalsOk = approvalOverride === true || areSemanticDecisionsApproved()
+export function getSemanticGatesStatus({ db = null, userId = null, env = process.env, approvalOverride = null } = {}) {
+  const approvalsOk = approvalOverride === false
+    ? false
+    : (approvalOverride === true || areSemanticDecisionsApproved())
   const flagOk = isSemanticRewardsEnabled(env)
   const keyOk = Boolean(typeof env?.GEMINI_API_KEY === 'string' && env.GEMINI_API_KEY.trim())
 
@@ -521,7 +523,9 @@ export async function submitStageServer({
     semanticConsent = false
   }
 
-  const approvalsReady = approvalOverride === true || areSemanticDecisionsApproved()
+  const approvalsReady = approvalOverride === false
+    ? false
+    : (approvalOverride === true || areSemanticDecisionsApproved())
   const flagOn = isSemanticRewardsEnabled(env)
   const rawProvider = typeof getSemanticProvider === 'function' ? getSemanticProvider() : null
   const injectedJudgeV2 = rawProvider && typeof rawProvider.evaluate === 'function' ? rawProvider : null
