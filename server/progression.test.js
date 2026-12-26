@@ -211,6 +211,7 @@ test('PROOF[P-PROG-03] stage submission idempotency replay and conflict (409 ide
 test('PROOF[P-PROG-04] D-14..D-19 approval gate blocks unapproved semantic rewards and SEMANTIC_REWARDS off pays baseline even for off-topic', async () => {
   const srv = await startTestServer({
     semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '1' },
+    progressionApprovalOverride: false,
     semanticProvider: {
       name: 'should-not-run',
       async interpret() { throw new Error('Should not be called while D-14..D-19 are NOT APPROVED') },
