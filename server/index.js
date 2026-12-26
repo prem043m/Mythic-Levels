@@ -330,8 +330,25 @@ export function createApp({
     return semanticProvider
   }
 
+  const allowedOrigins = String(semanticLabEnv?.CORS_ORIGIN || semanticLabEnv?.FRONTEND_URL || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+
   return async (req, res) => {
     res._requestId = crypto.randomUUID()
+    const reqOrigin = typeof req.headers?.origin === 'string' ? req.headers.origin.trim().replace(/\/+$/, '') : ''
+    if (reqOrigin && (allowedOrigins.includes('*') || allowedOrigins.includes(reqOrigin))) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigins.includes('*') ? '*' : reqOrigin)
+      res.setHeader('Vary', 'Origin')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key')
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
     try {
       const url = new URL(req.url, 'http://x')
       const route = `${req.method} ${url.pathname}`

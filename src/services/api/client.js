@@ -1,4 +1,7 @@
 const AUTH_KEY = 'mythic-levels:auth'
+const API_BASE = typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE
+  ? String(import.meta.env.VITE_API_BASE).trim().replace(/\/+$/, '')
+  : ''
 
 export function getAuth() {
   try { return JSON.parse(window.localStorage.getItem(AUTH_KEY)) } catch { return null }
@@ -100,7 +103,7 @@ async function request(method, path, body, { headers: extraHeaders = {}, include
   const auth = getAuth()
   let res
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(`${API_BASE}/api${path}`, {
       method,
       headers: {
         'content-type': 'application/json',
