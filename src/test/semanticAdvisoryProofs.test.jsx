@@ -64,7 +64,8 @@ describe('WP3 Semantic Advisory Proofs (B7)', () => {
         <Settings />
       </MemoryRouter>
     )
-    const toggle = screen.getByRole('checkbox', { name: /Enable advisory reflection feedback/i })
+    fireEvent.click(screen.getByRole('tab', { name: 'Account & Sync' }))
+    const toggle = await screen.findByRole('checkbox', { name: /AI-assisted feedback on Gate reflections/i })
     expect(toggle).not.toBeChecked()
     expect(screen.getByText(/For owner review:/i)).toBeInTheDocument()
     unmount()

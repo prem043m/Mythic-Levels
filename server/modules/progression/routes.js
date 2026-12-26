@@ -1,4 +1,4 @@
-import { getProgressionToday, submitStageServer } from './service.js'
+import { getProgressionHealth, getProgressionToday, submitStageServer } from './service.js'
 
 export async function handleProgressionRoute({
   req,
@@ -13,6 +13,20 @@ export async function handleProgressionRoute({
   readJson,
   send,
 }) {
+  if (route === 'GET /api/progression/health') {
+    const url = new URL(req.url || '/', 'http://127.0.0.1')
+    const ping = url.searchParams.get('ping') === '1'
+    const health = await getProgressionHealth({
+      db,
+      userId: user.userId,
+      env,
+      getSemanticProvider,
+      approvalOverride,
+      ping,
+    })
+    return send(res, 200, health)
+  }
+
   if (route === 'GET /api/progression/today') {
     const today = getProgressionToday({ db, userId: user.userId, clock, env })
     return send(res, 200, today)

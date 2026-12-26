@@ -1,5 +1,6 @@
 import { getGateByPosition } from '@/data/catalog'
 import { todayKey, addDays } from '@/utils/dates'
+import { personalizeSideQuests } from '../../../server/modules/quests/personalizer.js'
 
 export function generateDailyPlan(state, dateKey = todayKey()) {
   const existing = state.progress.dailyPlans[dateKey]
@@ -28,21 +29,25 @@ export function generateDailyPlan(state, dateKey = todayKey()) {
           kind: 'boss',
         }
 
+  const profile = {
+    ...(state.profile || {}),
+    primaryGoal: state.profile?.primaryGoal || state.player?.primaryGoal || '',
+    sigil: state.profile?.sigil || state.player?.avatar || '',
+  }
+  const sideQuests = personalizeSideQuests({
+    gate,
+    stage: nextDay || gate.days[6],
+    profile,
+    difficulty: state.settings?.difficulty || 'standard',
+    duration,
+    dateKey,
+  })
+
   return {
     dateKey,
     morning: main,
-    afternoon: {
-      title: 'Secondary Quest',
-      task: 'Notice one live example of this Gate’s weakness in the wild. Do not lecture it. Record it later.',
-      minutes: Math.max(10, Math.round(duration * 0.4)),
-      kind: 'secondary',
-    },
-    evening: {
-      title: 'Reflection',
-      task: gate.days[6]?.prompt || 'What did today’s practice reveal?',
-      minutes: 10,
-      kind: 'reflection',
-    },
+    afternoon: sideQuests.afternoon,
+    evening: sideQuests.evening,
   }
 }
 

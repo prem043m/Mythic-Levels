@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import {
   registerUser,
   verifyUser,
@@ -54,6 +55,7 @@ export async function handleAuthRoute({
   const publicAuth = [
     'POST /api/auth/register',
     'POST /api/auth/login',
+    'POST /api/auth/google',
     'POST /api/auth/verify',
     'POST /api/auth/forgot',
     'POST /api/auth/reset',
@@ -62,6 +64,50 @@ export async function handleAuthRoute({
   if (publicAuth.includes(route)) {
     if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'too-many-attempts' })
     const body = await readJson(req)
+    if (route.endsWith('/google')) {
+      const clientId = String(process.env.GOOGLE_CLIENT_ID || '').trim()
+      if (!clientId) return send(res, 503, { error: 'google-auth-not-configured' })
+      const idToken = typeof body?.idToken === 'string' ? body.idToken.trim() : ''
+      if (!idToken) return send(res, 400, { error: 'invalid-google-token' })
+      let tokenInfo
+      try {
+        const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`)
+        if (!resp.ok) return send(res, 401, { error: 'invalid-google-token' })
+        tokenInfo = await resp.json()
+      } catch {
+        return send(res, 502, { error: 'google-verification-unavailable' })
+      }
+      const emailVerified = tokenInfo?.email_verified === true || tokenInfo?.email_verified === 'true'
+      if (tokenInfo?.aud !== clientId || !emailVerified || !tokenInfo?.email) {
+        return send(res, 401, { error: 'invalid-google-token' })
+      }
+      let user = findByEmail(db, tokenInfo.email)
+      if (!user) {
+        const base = String(tokenInfo.email).split('@')[0].toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 20) || 'seeker'
+        const padded = base.length >= 3 ? base : `${base}000`.slice(0, 3)
+        let candidate = padded
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const created = registerUser(db, candidate, crypto.randomBytes(24).toString('hex'), tokenInfo.email, { clock })
+          if (!created.error) {
+            user = created
+            break
+          }
+          if (created.error === 'username-taken') {
+            candidate = `${padded.slice(0, 24)}_${crypto.randomBytes(3).toString('hex')}`
+            continue
+          }
+          return send(res, STATUS[created.error] || 400, { error: created.error })
+        }
+        if (!user) return send(res, 409, { error: 'username-taken' })
+      }
+      if (!user.verifiedAt) markVerified(db, user.userId, clock)
+      const verifiedUser = { ...user, verifiedAt: user.verifiedAt || clock.iso() }
+      return send(res, 200, {
+        token: issueToken(db, verifiedUser.userId, sessionTtlSeconds, { clock }),
+        ...me(verifiedUser),
+        user: { ...me(verifiedUser), emailVerified: true },
+      })
+    }
     if (route.endsWith('/register') || route.endsWith('/login')) {
       const r = route.endsWith('/register')
         ? registerUser(db, body.username, body.password, body.email, { clock })

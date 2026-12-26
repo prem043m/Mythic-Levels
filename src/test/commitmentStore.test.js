@@ -33,6 +33,7 @@ vi.mock('@/services/api/client', () => ({
   api: mocks.api,
   getAuth: mocks.getAuth,
   setAuth: mocks.setAuth,
+  setUnauthorizedHandler: vi.fn(),
 }))
 
 vi.mock('@/services/commitments/outbox', () => ({

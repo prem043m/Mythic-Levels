@@ -4,7 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Gate from '@/pages/Gate'
 import Plan from '@/pages/Plan'
 import Ritual from '@/pages/Ritual'
-import { Journal, Profile } from '@/pages/Others'
+import { Journal } from '@/pages/Others'
+import Settings from '@/pages/Settings'
 import { useGameStore } from '@/store/useGameStore'
 import { createInitialState } from '@/services/progression/engine'
 import { api, setAuth } from '@/services/api/client'
@@ -193,26 +194,27 @@ describe('Part E: Server-owned progression UI wiring (behind serverProgression f
     fireEvent.click(screen.getAllByRole('button', { name: /Save plan/i })[0])
     expect(screen.queryAllByRole('alert').some((el) => el.textContent.includes(blockedMsg))).toBe(false)
 
-    // 3. Remaining uncovered action (Profile -> Erase all progress) is blocked with authored message when serverProgression is true
+    // 3. Remaining uncovered action (Settings -> Invite & Data -> Erase all progress) is blocked with authored message when serverProgression is true
     render(
       <MemoryRouter>
-        <Profile />
+        <Settings />
       </MemoryRouter>,
     )
+    fireEvent.click(screen.getByRole('tab', { name: /Invite & Data/i }))
     fireEvent.click(screen.getByRole('button', { name: /Erase all progress/i }))
-    expect(screen.getByRole('alert')).toHaveTextContent(blockedMsg)
+    expect(screen.getByText(blockedMsg)).toBeInTheDocument()
 
-    // Negative control: when serverProgression is false, Profile does not show the server-progress block message
+    // Negative control: when serverProgression is false, Settings opens the erase confirmation dialog instead of showing the server-progress block message
     useGameStore.setState({ serverProgression: false })
     cleanup()
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(
       <MemoryRouter>
-        <Profile />
+        <Settings />
       </MemoryRouter>,
     )
+    fireEvent.click(screen.getByRole('tab', { name: /Invite & Data/i }))
     fireEvent.click(screen.getByRole('button', { name: /Erase all progress/i }))
-    expect(confirmSpy).toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toHaveTextContent(/Erase all progress\?/i)
     expect(screen.queryByText(blockedMsg)).not.toBeInTheDocument()
   })
 

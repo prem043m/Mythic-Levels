@@ -1,9 +1,19 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useGameStore } from '@/store/useGameStore'
 import { ATTRIBUTES, AVATARS } from '@/config/constants'
 import { getGateById } from '@/data/catalog'
 import { ACHIEVEMENTS } from '@/data/achievements'
-import { Panel, H, Btn, Bar } from '@/components/ui'
+import { Panel, H, Btn, AnimatedNumber } from '@/components/ui'
+import {
+  AttributeBulletBar,
+  AttributeRadarChart,
+  FocusSparkline,
+  GateWaffleGrid,
+  ResourceLollipopChart,
+  StreakMilestonePath,
+} from '@/components/AnalyticsCharts'
+import { levelFromXp } from '@/services/progression/xp'
 import { GateEmblem } from '@/components/ProgressionIdentity'
 
 export function Journal() {
@@ -46,66 +56,424 @@ export function Journal() {
   )
 }
 
+const ATTRIBUTE_TIERS = [
+  {
+    id: 'mind',
+    title: 'Mind',
+    subtitle: 'Clarity, insight & perspective',
+    ids: ['awareness', 'knowledge', 'perspective'],
+  },
+  {
+    id: 'will',
+    title: 'Will',
+    subtitle: 'Attention, resolve & steadiness',
+    ids: ['focus', 'discipline', 'emotionalBalance'],
+  },
+  {
+    id: 'heart',
+    title: 'Heart',
+    subtitle: 'Expression, presence & wisdom',
+    ids: ['communication', 'connection', 'wisdom'],
+  },
+]
+
+const ATTRIBUTE_HINTS = {
+  focus: 'Earned in focused practice stages, timed quests, and sustained rituals.',
+  discipline: 'Earned by keeping commitments, daily plans, and finishing hard stages.',
+  awareness: 'Earned through observation stages and noticing triggers before reacting.',
+  knowledge: 'Earned in study quests, reading the Guide, and reflective synthesis.',
+  communication: 'Earned in listening practices and clear, honest expression stages.',
+  emotionalBalance: 'Earned by meeting urges and emotional turbulence without acting out.',
+  perspective: 'Earned in re-framing challenges and integration stages.',
+  connection: 'Earned in social, empathy, and service-oriented practices.',
+  wisdom: 'Earned through deep integration trials and completed Gate mastery.',
+}
+
+const RESOURCE_META = [
+  { key: 'mp', abbr: 'MP', name: 'Mental Points', color: '#38bdf8' },
+  { key: 'sp', abbr: 'SP', name: 'Soul Points', color: '#a78bfa' },
+  { key: 'ap', abbr: 'AP', name: 'Awareness Points', color: '#f59e0b' },
+  { key: 'dp', abbr: 'DP', name: 'Discipline Points', color: '#34d399' },
+  { key: 'kp', abbr: 'KP', name: 'Knowledge Points', color: '#60a5fa' },
+  { key: 'cp', abbr: 'CP', name: 'Connection Points', color: '#f472b6' },
+]
+
 export function Analytics() {
-  const { player, progress } = useGameStore((s) => s.game)
+  const game = useGameStore((s) => s.game)
+  const { player, progress } = game
+  const level = levelFromXp(player.xp || 0)
+  const streakCurrent = typeof progress.streak === 'object' ? (progress.streak?.current || 0) : (Number(progress.streak) || 0)
+  const streakBest = typeof progress.streak === 'object' ? (progress.streak?.best || 0) : 0
+  const lowestTwoIds = new Set(
+    [...ATTRIBUTES]
+      .sort((a, b) => (player.attributes?.[a.id] || 0) - (player.attributes?.[b.id] || 0))
+      .slice(0, 2)
+      .map((a) => a.id),
+  )
+
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <Panel className="md:col-span-2"><H>Attributes</H>
-        <ul className="space-y-2">{ATTRIBUTES.map((a) => (
-          <li key={a.id}><div className="flex justify-between text-sm"><span>{a.label}</span><span>{player.attributes[a.id] || 0}/100</span></div>
-            <Bar label={a.label} value={(player.attributes[a.id] || 0) / 100} /></li>))}</ul>
-      </Panel>
-      <Panel><H>Practice</H>
-        <p>{progress.questsCompleted} quests · {progress.practiceMinutes} minutes</p>
-        <p className="text-sm text-muted">Longest focus: {progress.longestFocusMinutes} min</p></Panel>
-      <Panel><H>Resources</H>
-        <p className="text-sm">{['mp', 'sp', 'ap', 'dp', 'kp', 'cp'].map((k) => `${k.toUpperCase()} ${player[k]}`).join(' · ')}</p></Panel>
+    <div className="space-y-4 min-w-0">
+      {/* Top Hero Summary Strip (4 compact KPI cards) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <Panel className="p-4 min-w-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">Level &amp; Rank</p>
+          <p className="mt-1 font-display text-lg text-ink">
+            Lv <span className="font-mono tabular-nums">{level.level}</span> · {player.title || 'Seeker'}
+          </p>
+          <p className="mt-1 font-mono tabular-nums text-xs text-muted">
+            <AnimatedNumber value={level.intoLevel} /> / <AnimatedNumber value={level.toNext} /> XP
+          </p>
+        </Panel>
+        <Panel className="p-4 min-w-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">Quests Cleared</p>
+          <p className="mt-1 font-mono tabular-nums text-2xl font-semibold text-ink">
+            <AnimatedNumber value={progress.questsCompleted || 0} />
+          </p>
+          <p className="mt-1 text-xs text-muted">Verified stages &amp; trials</p>
+        </Panel>
+        <Panel className="p-4 min-w-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">Total Focus Time</p>
+          <div className="mt-1 flex items-end justify-between gap-2">
+            <p className="font-mono tabular-nums text-2xl font-semibold text-ink leading-none">
+              <AnimatedNumber value={progress.practiceMinutes || 0} /> <span className="text-sm font-normal text-muted">min</span>
+            </p>
+            <div className="w-24 shrink-0">
+              <FocusSparkline events={progress.events} practiceMinutes={progress.practiceMinutes} />
+            </div>
+          </div>
+          <p className="mt-1.5 font-mono tabular-nums text-xs text-muted">
+            Longest: {progress.longestFocusMinutes || 0} min
+          </p>
+        </Panel>
+        <Panel className="p-4 min-w-0">
+          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">Active Streak</p>
+          <p className="mt-1 font-mono tabular-nums text-2xl font-semibold text-amber-200 leading-none">
+            <AnimatedNumber value={streakCurrent} /> <span className="text-sm font-normal text-muted">days</span>
+          </p>
+          <StreakMilestonePath current={streakCurrent} target={7} />
+          <p className="mt-1 font-mono tabular-nums text-[11px] text-muted">
+            {streakBest > 0 ? `Best: ${streakBest} days` : '7-day milestone'}
+          </p>
+        </Panel>
+      </div>
+
+      {/* Middle Row: 9-Axis Radar Profile + Attribute Bullet Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Panel className="min-w-0 flex flex-col justify-between">
+          <H>Attribute Radar</H>
+          <AttributeRadarChart attributes={ATTRIBUTES} values={player.attributes} />
+        </Panel>
+
+        <Panel className="min-w-0">
+          <H>Attributes</H>
+          <div className="space-y-4">
+            {ATTRIBUTE_TIERS.map((tier) => (
+              <div key={tier.id} className="space-y-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="font-display text-xs uppercase tracking-[0.16em] text-ancient">{tier.title}</h3>
+                  <span className="text-[11px] text-muted">{tier.subtitle}</span>
+                </div>
+                <ul className="space-y-2">
+                  {tier.ids.map((id) => {
+                    const attr = ATTRIBUTES.find((a) => a.id === id)
+                    if (!attr) return null
+                    const val = player.attributes?.[id] || 0
+                    const isFocus = val === 0 || lowestTwoIds.has(id)
+                    return (
+                      <li key={id} title={ATTRIBUTE_HINTS[id] || ''} className="space-y-1 cursor-help">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-ink truncate">{attr.label}</span>
+                            {isFocus && (
+                              <span className="rounded border border-amber-300/30 bg-amber-300/10 px-1 py-0 font-mono text-[9px] uppercase tracking-wider text-amber-200">
+                                FOCUS
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-mono tabular-nums text-muted shrink-0">
+                            <strong className="text-ink">{val}</strong>/100
+                          </span>
+                        </div>
+                        <AttributeBulletBar label={attr.label} value={val} />
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      </div>
+
+      {/* Bottom Row: Resource Lollipop Chart + 27-Gate Waffle Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Panel className="min-w-0">
+          <H>Resources</H>
+          <ResourceLollipopChart resources={RESOURCE_META} player={player} />
+        </Panel>
+
+        <Panel className="min-w-0">
+          <H>27-Gate Mastery Map</H>
+          <GateWaffleGrid game={game} />
+        </Panel>
+      </div>
     </div>
   )
 }
 
 export function Profile() {
-  const { game, reset, exportJson, serverProgression } = useGameStore()
-  const [profileBlockMsg, setProfileBlockMsg] = useState(null)
+  const { game, updateProfile } = useGameStore()
+  const [achievementFilter, setAchievementFilter] = useState('all')
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [draftName, setDraftName] = useState('')
+  const [draftGoal, setDraftGoal] = useState('')
+
   const { player, settings } = game
-  const glyph = AVATARS.find((a) => a.id === player.avatar)?.glyph
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }))
-    const a = Object.assign(document.createElement('a'), { href: url, download: 'mythic-levels-save.json' })
-    a.click(); URL.revokeObjectURL(url)
+  const { level } = levelFromXp(player.xp || 0)
+  const glyph = AVATARS.find((a) => a.id === player.avatar)?.glyph || '✦'
+  const earnedCount = player.achievements.length
+  const totalAchievements = ACHIEVEMENTS.length
+  const lockedCount = Math.max(0, totalAchievements - earnedCount)
+
+  const filteredAchievements = ACHIEVEMENTS.filter((a) => {
+    const on = player.achievements.includes(a.id)
+    if (achievementFilter === 'earned') return on
+    if (achievementFilter === 'locked') return !on
+    return true
+  })
+
+  const startEditing = () => {
+    setDraftName(player.name || '')
+    setDraftGoal(player.primaryGoal || '')
+    setEditingProfile(true)
   }
+
+  const saveProfileEdit = (e) => {
+    e.preventDefault()
+    updateProfile({ name: draftName, primaryGoal: draftGoal })
+    setEditingProfile(false)
+  }
+
   return (
-    <div className="space-y-4">
-      <Panel>
-        <h1 className="font-display text-3xl text-ancient">{glyph} {player.name}</h1>
-        <p className="text-muted">{player.title} · {settings.difficulty} · {settings.dailyDuration} min/day</p>
-        {player.primaryGoal && <p className="mt-2">Goal: {player.primaryGoal}</p>}
-      </Panel>
-      <Panel><H>Titles</H><p>{player.titles.join(' · ')}</p></Panel>
-      <Panel><H>Achievements ({player.achievements.length}/{ACHIEVEMENTS.length})</H>
-        <ul className="grid sm:grid-cols-2 gap-2 text-sm">{ACHIEVEMENTS.map((a) => {
-          const on = player.achievements.includes(a.id)
-          const gateId = a.id === 'gremlin-mastered' ? 'beast-01' : a.id === 'troll-mastered' ? 'beast-02' : a.id === 'beast-complete' ? 'beast-09' : a.id === 'human-complete' ? 'human-09' : a.id === 'sage-complete' ? 'sage-09' : null
-          return <li key={a.id} className={on ? '' : 'opacity-40'}><b>{gateId && <GateEmblem gateId={gateId} size="tiny" state={on ? 'completed' : 'locked'} />}{on ? '✓ ' : ''}{a.name}</b><br /><span className="text-muted">{a.description}</span></li>
-        })}</ul></Panel>
-      <Panel><H>Save</H>
-        <div className="flex gap-2 flex-wrap">
-          <Btn variant="ghost" onClick={download}>Export save (JSON)</Btn>
-          <Btn
-            variant="ghost"
-            onClick={() => {
-              if (serverProgression) {
-                setProfileBlockMsg("This isn't available yet while server progress is on")
-                return
-              }
-              if (confirm('This permanently erases all progress. Continue?')) reset()
-            }}
+    <div className="space-y-5">
+      {/* 1. Identity Hero Card */}
+      <Panel className="bg-[#0f0c16]/75 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <div className="flex items-start gap-4 min-w-0">
+          <div
+            className="shrink-0 w-14 h-14 rounded-2xl border border-[var(--aura-accent)]/35 bg-[var(--aura-accent)]/10 grid place-items-center text-2xl text-[var(--aura-accent)] shadow-[0_0_20px_rgba(212,168,75,0.16)]"
+            aria-hidden="true"
           >
-            Erase all progress
-          </Btn>
+            {glyph}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display text-2xl sm:text-3xl text-ink tracking-wide truncate">
+              {player.name}
+            </h1>
+            <p className="text-sm text-muted mt-0.5">
+              {player.title} · {settings.difficulty} · {settings.dailyDuration} min/day
+            </p>
+          </div>
         </div>
-        {profileBlockMsg && <p role="alert" className="text-sm text-ember mt-2">{profileBlockMsg}</p>}
+
+        {/* Frosted Goal Inset Row */}
+        {!editingProfile ? (
+          <div className="mt-4 rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5 flex items-center justify-between gap-3 min-w-0">
+            <p className="text-sm text-ink/90 min-w-0 break-words">
+              <span className="text-[11px] font-mono uppercase tracking-[0.16em] text-muted mr-2">Goal:</span>
+              {player.primaryGoal || <span className="text-muted italic">No primary goal set yet</span>}
+            </p>
+            <button
+              type="button"
+              onClick={startEditing}
+              className="shrink-0 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-xs font-medium text-muted hover:text-ink hover:border-white/20 transition-colors"
+            >
+              Edit
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={saveProfileEdit} className="mt-4 rounded-xl border border-[var(--aura-accent)]/25 bg-white/[0.03] p-3.5 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-muted">Seeker name</span>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  className="w-full rounded-lg bg-obsidian-2/90 border border-white/12 px-3 py-1.5 text-sm text-ink focus:outline-none focus:border-[var(--aura-accent)]/60"
+                  placeholder="Your name"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-muted">Goal</span>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={draftGoal}
+                  onChange={(e) => setDraftGoal(e.target.value)}
+                  className="w-full rounded-lg bg-obsidian-2/90 border border-white/12 px-3 py-1.5 text-sm text-ink focus:outline-none focus:border-[var(--aura-accent)]/60"
+                  placeholder="What are you working toward?"
+                />
+              </label>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingProfile(false)}
+                className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-muted hover:text-ink transition-colors"
+              >
+                Cancel
+              </button>
+              <Btn type="submit" className="px-3.5 py-1.5 text-xs">
+                Save
+              </Btn>
+            </div>
+          </form>
+        )}
+
+        {/* Compact 3-Stat Strip */}
+        <div className="mt-4 pt-3.5 border-t border-white/8 grid grid-cols-3 gap-2 sm:gap-4 text-center sm:text-left">
+          <div className="min-w-0">
+            <span className="text-xs sm:text-sm font-semibold text-ink font-mono tabular-nums">
+              Level {level}
+            </span>
+          </div>
+          <div className="min-w-0 sm:text-center">
+            <span className="text-xs sm:text-sm font-semibold text-ink font-mono tabular-nums">
+              {earnedCount} / {totalAchievements} Achievements
+            </span>
+          </div>
+          <div className="min-w-0 sm:text-right">
+            <span className="text-xs sm:text-sm font-semibold text-ink font-mono tabular-nums">
+              {player.titles.length} {player.titles.length === 1 ? 'Title' : 'Titles'} Earned
+            </span>
+          </div>
+        </div>
       </Panel>
+
+      {/* 2. Titles as Sleek Pills */}
+      <Panel className="bg-[#0f0c16]/75 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <H>Titles</H>
+        <div className="flex flex-wrap gap-2">
+          {player.titles.map((title) => {
+            const isActive = title === player.title
+            return (
+              <span
+                key={title}
+                className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors ${
+                  isActive
+                    ? 'border-[var(--aura-accent)]/50 text-[var(--aura-accent)] bg-[var(--aura-accent)]/10 shadow-[0_0_12px_rgba(212,168,75,0.18)]'
+                    : 'border-white/10 bg-white/[0.04] text-ink/90'
+                }`}
+              >
+                {title}
+              </span>
+            )
+          })}
+        </div>
+      </Panel>
+
+      {/* 3. Achievements with Filter Pills & Fixed Icon Slot */}
+      <Panel className="bg-[#0f0c16]/75 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <H className="mb-0">Achievements ({earnedCount}/{totalAchievements})</H>
+          <div className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.03] p-0.5 text-xs">
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'earned', label: `Earned (${earnedCount})` },
+              { id: 'locked', label: `Locked (${lockedCount})` },
+            ].map((tab) => {
+              const active = achievementFilter === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setAchievementFilter(tab.id)}
+                  className={`rounded-full px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[var(--aura-accent)]/15 text-[var(--aura-accent)] border border-[var(--aura-accent)]/40'
+                      : 'text-muted hover:text-ink border border-transparent'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {filteredAchievements.map((a) => {
+            const on = player.achievements.includes(a.id)
+            const gateId =
+              a.id === 'gremlin-mastered'
+                ? 'beast-01'
+                : a.id === 'troll-mastered'
+                  ? 'beast-02'
+                  : a.id === 'beast-complete'
+                    ? 'beast-09'
+                    : a.id === 'human-complete'
+                      ? 'human-09'
+                      : a.id === 'sage-complete'
+                        ? 'sage-09'
+                        : null
+
+            return (
+              <li
+                key={a.id}
+                className={`rounded-xl p-3.5 border flex items-start gap-3 min-w-0 transition-colors ${
+                  on
+                    ? 'bg-white/[0.04] border-white/10 border-l-2 border-l-[var(--aura-accent)]/75 border-t-[var(--aura-accent)]/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'bg-white/[0.015] border-white/5 opacity-60'
+                }`}
+              >
+                <div className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg bg-white/[0.04] border border-white/8 overflow-hidden">
+                  {gateId ? (
+                    <GateEmblem gateId={gateId} size="tiny" state={on ? 'completed' : 'locked'} />
+                  ) : (
+                    <span
+                      className={`text-sm leading-none ${on ? 'text-[var(--aura-accent)]' : 'text-muted'}`}
+                      aria-hidden="true"
+                    >
+                      {on ? '✦' : '◇'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="font-medium text-sm text-ink leading-snug break-words">
+                      {a.name}
+                    </span>
+                    {on && (
+                      <span
+                        className="shrink-0 inline-flex items-center justify-center rounded-full bg-[var(--aura-accent)]/15 border border-[var(--aura-accent)]/40 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--aura-accent)]"
+                        aria-label="Earned"
+                      >
+                        ✓
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-muted leading-relaxed break-words">
+                    {a.description}
+                  </p>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </Panel>
+
+      {/* 4. Subtle Settings Footer Link */}
+      <div className="pt-1 text-center sm:text-right">
+        <Link
+          to="/settings"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-[var(--aura-accent)] transition-colors"
+        >
+          Manage save, sync &amp; invitations in Settings →
+        </Link>
+      </div>
     </div>
   )
 }

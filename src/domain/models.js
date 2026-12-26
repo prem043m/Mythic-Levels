@@ -35,6 +35,25 @@ export function createPlayer(input) {
   }
 }
 
+export function createProfile(input = {}) {
+  const sigil = input.sigil || input.avatar || 'lantern'
+  const focusAreas = Array.isArray(input.focusAreas)
+    ? input.focusAreas
+    : Array.isArray(input.improveAreas)
+      ? input.improveAreas
+      : []
+  return {
+    sigil,
+    primaryGoal: String(input.primaryGoal || '').trim().slice(0, 300),
+    focusAreas,
+    difficulty: input.difficulty || 'standard',
+    minutesPerDay: Number(input.minutesPerDay ?? input.dailyDuration) || 25,
+    shadow: String(input.shadow || '').trim().slice(0, 60),
+    peakHour: input.peakHour || 'dawn',
+    oath: String(input.oath || '').trim().slice(0, 200),
+  }
+}
+
 export function createSettings(input = {}) {
   return {
     difficulty: input.difficulty || 'standard',
@@ -43,6 +62,7 @@ export function createSettings(input = {}) {
       ? input.availableDays
       : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
     reminders: Boolean(input.reminders),
+    ...(input.reminderTime ? { reminderTime: input.reminderTime } : {}),
     masteryThreshold: 0.7,
     soundEnabled: false,
     awakeningComplete: false,

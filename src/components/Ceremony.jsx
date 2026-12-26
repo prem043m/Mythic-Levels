@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { ACHIEVEMENTS } from '@/data/achievements'
+import { getGateMastery } from '@/services/progression/engine'
 import { Btn } from '@/components/ui'
 
 const RES = { xp: 'XP', mp: 'MP', sp: 'SP', ap: 'AP', dp: 'DP', kp: 'KP', cp: 'CP' }
@@ -17,7 +18,13 @@ export default function Ceremony({ r, onClose }) {
   const asc = r.ascension
   const title = !asc ? 'Quest Sealed' : asc.kind === 'complete' ? 'You Are the Sage' : asc.kind === 'arcana' ? 'Arcana Complete' : 'Gate Complete'
   const glyph = !asc ? '✦' : asc.kind === 'complete' ? '✧' : '☉'
-  const gains = Object.entries(r.rewards).filter(([, v]) => v)
+  const gains = Object.entries(r.rewards || {}).filter(([, v]) => typeof v === 'number' && v > 0)
+  const levelNum = typeof r.level === 'object' && r.level !== null ? (r.level.level ?? 1) : (Number(r.level) || 1)
+  const masteryValue = typeof r.mastery === 'number'
+    ? r.mastery
+    : (r.state && r.gateId ? (getGateMastery(r.state, r.gateId)?.mastery ?? 0) : 0)
+  const masteryPct = Math.round((Number(masteryValue) || 0) * 100)
+  const achievements = Array.isArray(r.achievements) ? r.achievements : []
 
   return (
     <motion.div role="dialog" aria-modal="true" aria-label={title}
@@ -38,11 +45,11 @@ export default function Ceremony({ r, onClose }) {
             ))}
           </ul>
           <p className="text-sm text-muted mt-4">
-            Level {r.level.level} · Gate mastery {Math.round(r.mastery * 100)}%
+            Level {levelNum} · Gate mastery {masteryPct}%
             {r.streak?.kind === 'returned' && ' · You returned. That counts.'}
           </p>
-          {r.evaluation?.status === 'NEEDS_MORE_PRACTICE' && !asc && <p className="text-sm text-ember mt-3">{r.evaluation.missing[0]?.text}</p>}
-          {r.achievements.map((id) => (
+          {r.evaluation?.status === 'NEEDS_MORE_PRACTICE' && !asc && <p className="text-sm text-ember mt-3">{r.evaluation.missing?.[0]?.text}</p>}
+          {achievements.map((id) => (
             <p key={id} className="text-cosmic mt-2">★ {ACHIEVEMENTS.find((a) => a.id === id)?.name || id}</p>
           ))}
           {r.unlockedGate && (

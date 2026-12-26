@@ -1,11 +1,12 @@
 import { create } from 'zustand'
 import { createStorage, createLocalStorageAdapter } from '@/services/storage/storage'
 import {
-  createInitialState, completeQuest, enterGate, upsertReflection,
+  createInitialState, completeQuest, enterGate, upsertReflection, getGateMastery,
   deleteReflection, saveDailyPlan, validateLoadedState, normalizeLoadedState, ritualAction, reviseEvidence, sealStage,
 } from '@/services/progression/engine'
 import { applySettings } from '@/services/settings/settings'
-import { api, getAuth, setAuth } from '@/services/api/client'
+import { api, getAuth, setAuth, setUnauthorizedHandler } from '@/services/api/client'
+import { clearQuestTimers } from '@/services/quests/questStatus'
 import { createCommitmentOutbox } from '@/services/commitments/outbox'
 import { todayKey } from '@/utils/dates'
 
@@ -92,6 +93,8 @@ export function toCompletionSummary(res) {
 }
 
 export const useGameStore = create((set, get) => {
+  setUnauthorizedHandler?.(() => get().handleSessionExpired())
+
   const resetCommitmentState = () => set({
     commitmentOverview: null,
     commitmentQueue: [],
@@ -246,7 +249,7 @@ export const useGameStore = create((set, get) => {
     set({ game: next, status: 'ready', saveError: !saved.ok, saveSyncPending: false })
   },
   async refreshServerProgression() {
-    if (!get().auth?.token) return { ok: false, error: 'unauthorized' }
+    if (!get().auth?.token || typeof api.getProgressionToday !== 'function') return { ok: false, error: 'unauthorized' }
     try {
       const res = await api.getProgressionToday()
       if (!res?.ok) return res
@@ -276,6 +279,7 @@ export const useGameStore = create((set, get) => {
           error: res?.error || 'server-error',
           decision: res?.decision || null,
           evaluation: res?.evaluation || null,
+          rubric: res?.rubric || null,
           alg13Category: res?.alg13Category || null,
           checkedBy: res?.checkedBy || 'keywords',
           semanticStatus: res?.semanticStatus || 'SEMANTIC_OFF',
@@ -287,17 +291,21 @@ export const useGameStore = create((set, get) => {
       } else if (res.player) {
         get().hydrateServerProgression({ player: res.player })
       }
+      const nextGame = get().game
+      const computedMastery = getGateMastery(nextGame, gateId)?.mastery ?? 0
       const resultPayload = {
         ok: true,
         rewards: res.rewards,
         level: res.level,
+        mastery: typeof res.mastery === 'number' ? res.mastery : computedMastery,
         achievements: res.newAchievements || [],
         titles: res.newTitles || [],
         gateId,
         questId,
+        rubric: res.rubric || null,
         checkedBy: res.checkedBy || 'keywords',
         semanticStatus: res.semanticStatus || 'SEMANTIC_OFF',
-        state: get().game,
+        state: nextGame,
       }
       set({
         lastResult: resultPayload,
@@ -340,6 +348,27 @@ export const useGameStore = create((set, get) => {
   removeReflection(id) { get().commit(deleteReflection(get().game, id).state) },
   savePlan(plan) { get().commit(saveDailyPlan(get().game, { dateKey: plan.dateKey, plan }).state) },
   updateSettings(patch) { get().commit(applySettings(get().game, patch)) },
+  updateProfile({ name, primaryGoal } = {}) {
+    const game = get().game
+    const nextName = typeof name === 'string' ? name.trim().slice(0, 40) : ''
+    const nextGoal = typeof primaryGoal === 'string' ? primaryGoal.trim().slice(0, 200) : ''
+    const nextPlayer = {
+      ...game.player,
+      ...(nextName ? { name: nextName } : {}),
+      ...(primaryGoal !== undefined ? { primaryGoal: nextGoal } : {}),
+    }
+    const nextProfile = game.profile
+      ? {
+          ...game.profile,
+          ...(primaryGoal !== undefined ? { primaryGoal: nextGoal } : {}),
+        }
+      : game.profile
+    get().commit({
+      ...game,
+      player: nextPlayer,
+      ...(nextProfile ? { profile: nextProfile } : {}),
+    })
+  },
   ritual(gateId, action, payload) {
     const res = ritualAction(get().game, { gateId, action, payload, now: Date.now(), dateKey: todayKey() })
     if (res.ok) {
@@ -574,9 +603,7 @@ export const useGameStore = create((set, get) => {
   resetCommitmentState,
 
   // ---- account + sync -------------------------------------------------------
-  async signIn(mode, username, password, email) {
-    const r = await api.auth(mode, username, password, email)
-    if (!r.ok) return r
+  async _completeSignIn(r) {
     const auth = { token: r.token, username: r.username, syncReady: false }
     const nextAccount = accountIdentity(auth)
     if ((get().commitmentAccount && get().commitmentAccount !== nextAccount)
@@ -587,27 +614,95 @@ export const useGameStore = create((set, get) => {
     set({
       auth,
       sync: { status: 'idle', at: null, error: null },
-      saveSyncPending: Boolean(get().game),
+      saveSyncPending: false,
     })
+
+    const prog = await get().refreshServerProgression()
+    const serverHasSave = Boolean(prog?.hasSave || r.user?.hasSave || r.hasSave)
+    const localGame = get().game
+    const hasGuestProgress = Boolean(
+      localGame
+      && (
+        (Number(localGame.player?.xp) || 0) > 0
+        || (Number(localGame.progress?.questsCompleted) || 0) > 0
+        || (Number(localGame.progress?.practiceMinutes) || 0) > 0
+        || (Array.isArray(localGame.progress?.reflections) && localGame.progress.reflections.length > 0)
+      ),
+    )
+    const localIsFresh = !hasGuestProgress || get().status === 'new'
+
+    if (localIsFresh || serverHasSave) {
+      if (localIsFresh && typeof api.getSave === 'function') {
+        await get().pull()
+      } else if (!localIsFresh && serverHasSave) {
+        set({ saveSyncPending: true })
+      }
+    } else if (localGame) {
+      set({ saveSyncPending: true })
+    }
     return r
   },
+  async signIn(mode, username, password, email) {
+    const r = await api.auth(mode, username, password, email)
+    if (!r.ok) return r
+    return get()._completeSignIn(r)
+  },
+  async signInWithGoogle(idToken) {
+    const r = await api.googleAuth(idToken)
+    if (!r.ok) return r
+    return get()._completeSignIn(r)
+  },
   async signOut() {
-    clearTimeout(pushTimer)
-    resetCommitmentState()
-    await api.logout()
-    setAuth(null)
-    set({ auth: null, sync: { status: 'idle', at: null, error: null } })
+    try {
+      await api.logout()
+    } catch {
+      /* always complete local sign-out cleanup */
+    } finally {
+      clearTimeout(pushTimer)
+      resetCommitmentState()
+      setAuth(null)
+      storage.clear()
+      clearQuestTimers()
+      localSaveVersion += 1
+      const freshState = createInitialState({ name: 'Seeker' })
+      set({
+        auth: null,
+        status: 'new',
+        game: freshState,
+        sync: { status: 'idle', at: null, error: null },
+        serverProgression: false,
+        serverHasSave: false,
+        semanticGates: [],
+        lastResult: null,
+        lastCompletion: null,
+        saveSyncPending: false,
+        saveError: false,
+      })
+    }
   },
   _markReady(patch = {}) {
     const auth = { ...get().auth, syncReady: true, ...patch }
     setAuth(auth)
     set({ auth })
   },
+  handleSessionExpired() {
+    if (!get().auth) return
+    clearTimeout(pushTimer)
+    resetCommitmentState()
+    setAuth(null)
+    set({
+      auth: null,
+      serverProgression: false,
+      serverHasSave: false,
+      semanticGates: [],
+      sync: { status: 'error', at: null, error: 'Session expired — sign in again.' },
+      saveSyncPending: false,
+    })
+  },
   _fail(r) {
     if (r.status === 401) {
-      setAuth(null)
-      set({ auth: null })
-      resetCommitmentState()
+      get().handleSessionExpired()
+      return r
     }
     set({ sync: { status: 'error', at: null, error: r.error } })
     return r
@@ -632,6 +727,7 @@ export const useGameStore = create((set, get) => {
   },
   resolveConflict(choice) { return choice === 'mine' ? get().push(true) : get().pull() },
   async pull() {
+    if (typeof api.getSave !== 'function') return { ok: false, error: 'unavailable' }
     set({ sync: { status: 'syncing', at: null, error: null } })
     const r = await api.getSave()
     if (!r.ok) return get()._fail(r)

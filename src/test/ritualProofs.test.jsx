@@ -164,12 +164,12 @@ describe('WP2 Ritual page fixes & proofs', () => {
     expect(yesRadio).toBeChecked()
   })
 
-  it('PROOF[P-B6-06] RubricLive helper text describes keyword and structure cues without implying semantic understanding', () => {
+  it('PROOF[P-B6-06] RubricLive helper text describes the 4-axis rubric and semantic evaluator scaling', () => {
     const gate = getGateById('beast-01')
     render(<RubricLive text="" gate={gate} phase="ritual" others={[]} />)
 
-    expect(screen.getByText(/Acceptance checks for Gate keywords and at least 2 of the stage’s key structure cues/i)).toBeInTheDocument()
-    expect(screen.getByText(/not whether your account is true or its deeper meaning/i)).toBeInTheDocument()
+    expect(screen.getByText(/Specificity 30%, Alignment 25%, Honesty 20%, and Depth 25%/i)).toBeInTheDocument()
+    expect(screen.getByText(/semantic evaluator \(or structured fallback\), while server-side math scales XP/i)).toBeInTheDocument()
     // Negative control: empty input does not render acceptance/rejection status or checklist
     expect(screen.queryByRole('list', { name: 'Reflection checklist' })).not.toBeInTheDocument()
   })

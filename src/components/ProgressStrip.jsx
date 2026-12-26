@@ -48,15 +48,18 @@ export function ProgressStrip({ progress, initialProgress = null, className = ''
 
   return (
     <section
-      className={`progress-strip chamber-section ${className}`}
+      className={`progress-strip chamber-section p-4 ${className}`}
       aria-label="Progress summary"
     >
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
-        {/* Character Level & XP Meter */}
-        <div className="progress-meter-col">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+        {/* Character Level & XP Meter (shown below xl when SeekerPanel hides) */}
+        <div
+          className="progress-meter-col progress-meter-level min-w-0 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2"
+          title={`${xpIntoLevel} / ${xpForLevel} XP (${xpPercent}% of Level ${characterLevel})`}
+        >
           <div className="flex justify-between items-center text-xs text-muted mb-1.5">
             <span className="font-medium text-ink">Character Lv {characterLevel}</span>
-            <span>{xpIntoLevel} / {xpForLevel} XP</span>
+            <span className="font-mono tabular-nums">{xpIntoLevel} / {xpForLevel} XP</span>
           </div>
           <div
             role="progressbar"
@@ -64,7 +67,7 @@ export function ProgressStrip({ progress, initialProgress = null, className = ''
             aria-valuenow={xpIntoLevel}
             aria-valuemin={0}
             aria-valuemax={xpForLevel}
-            className="h-2 rounded-full bg-white/10 overflow-hidden"
+            className="h-1.5 rounded-full bg-white/10 overflow-hidden"
           >
             <div
               className="h-full rounded-full progress-xp-fill transition-all duration-300"
@@ -74,10 +77,13 @@ export function ProgressStrip({ progress, initialProgress = null, className = ''
         </div>
 
         {/* Gate Mastery Meter (strictly separate) */}
-        <div className="progress-meter-col">
+        <div
+          className="progress-meter-col min-w-0 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2"
+          title={masteryPercent != null ? `Gate mastery: ${masteryPercent}%` : 'No active Gate'}
+        >
           <div className="flex justify-between items-center text-xs text-muted mb-1.5">
             <span className="font-medium text-ink">Gate mastery</span>
-            <span>{masteryPercent != null ? `${masteryPercent}%` : '—'}</span>
+            <span className="font-mono tabular-nums">{masteryPercent != null ? `${masteryPercent}%` : '—'}</span>
           </div>
           <div
             role="progressbar"
@@ -85,7 +91,7 @@ export function ProgressStrip({ progress, initialProgress = null, className = ''
             aria-valuenow={masteryPercent ?? 0}
             aria-valuemin={0}
             aria-valuemax={100}
-            className="h-2 rounded-full bg-white/10 overflow-hidden"
+            className="h-1.5 rounded-full bg-white/10 overflow-hidden"
           >
             <div
               className="h-full rounded-full progress-mastery-fill transition-all duration-300"
@@ -95,10 +101,13 @@ export function ProgressStrip({ progress, initialProgress = null, className = ''
         </div>
 
         {/* Quiet Streak Indicator */}
-        <div className="progress-meter-col flex items-center justify-between md:justify-end gap-3 text-xs text-muted">
+        <div
+          className="progress-meter-col min-w-0 rounded-lg border border-white/5 bg-white/[0.02] px-3 py-2 flex items-center justify-between gap-3 text-xs text-muted"
+          title={`Practice streak: ${streak} day${streak === 1 ? '' : 's'}`}
+        >
           <span className="font-display text-sm text-ink">Streak</span>
           <span
-            className="inline-flex items-center justify-center font-semibold text-ink px-3 py-1 rounded bg-white/5 border border-white/10 min-h-[32px] min-w-[32px]"
+            className="inline-flex items-center justify-center font-mono tabular-nums font-semibold text-ink px-3 py-0.5 rounded bg-white/5 border border-white/10 min-h-[28px] min-w-[32px]"
             aria-label={`Current streak: ${streak}`}
           >
             {streak}

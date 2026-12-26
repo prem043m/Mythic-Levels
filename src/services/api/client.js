@@ -14,6 +14,20 @@ export function setAuth(auth) {
   try { auth ? window.localStorage.setItem(AUTH_KEY, JSON.stringify(auth)) : window.localStorage.removeItem(AUTH_KEY) } catch { /* ignore */ }
 }
 
+const PUBLIC_AUTH_PATHS = new Set([
+  '/auth/login',
+  '/auth/register',
+  '/auth/google',
+  '/auth/verify',
+  '/auth/forgot',
+  '/auth/reset',
+])
+
+let onUnauthorized = null
+export function setUnauthorizedHandler(fn) {
+  onUnauthorized = typeof fn === 'function' ? fn : null
+}
+
 const COMMITMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 
@@ -107,6 +121,9 @@ async function request(method, path, body, { headers: extraHeaders = {}, include
     ? data.error
     : data.error?.code || data.errorEnvelope?.code || 'error'
   const requestId = data.error?.requestId || data.errorEnvelope?.requestId || res.headers?.get?.('x-request-id') || null
+  if (res.status === 401 && auth?.token && !PUBLIC_AUTH_PATHS.has(path)) {
+    onUnauthorized?.()
+  }
   return res.ok
     ? { ok: true, ...data, ...metadata, ...(requestId ? { requestId } : {}) }
     : { ...data, ok: false, status: res.status, ...(retryAfter === null ? {} : { retryAfter }), error: errCode, ...(requestId ? { requestId } : {}) }
@@ -115,6 +132,7 @@ async function request(method, path, body, { headers: extraHeaders = {}, include
 export const api = {
   health: () => request('GET', '/health'),
   auth: (mode, username, password, email) => request('POST', `/auth/${mode}`, { username, password, email }),
+  googleAuth: (idToken) => request('POST', '/auth/google', { idToken }),
   me: () => request('GET', '/me'),
   verify: (token) => request('POST', '/auth/verify', { token }),
   verifyOtp: (code) => request('POST', '/auth/verify-otp', { code }),
@@ -125,6 +143,7 @@ export const api = {
   logout: () => request('POST', '/auth/logout', {}),
   getSave: () => request('GET', '/save'),
   putSave: (state, baseRevision, force = false) => request('PUT', '/save', { state, baseRevision, force, deviceId: getDeviceId() }),
+  getProgressionHealth: ({ ping = false } = {}) => request('GET', ping ? '/progression/health?ping=1' : '/progression/health'),
   getProgressionToday: () => request('GET', '/progression/today'),
   submitStageSubmission: (payload, idempotencyKey) => request('POST', '/progression/stage-submissions', payload, {
     headers: { 'Idempotency-Key': idempotencyKey },
