@@ -34,6 +34,8 @@ const ATTRIBUTE_LABELS = {
   communication: 'Communication',
   emotionalBalance: 'Emotional Balance',
   perspective: 'Perspective',
+  connection: 'Connection',
+  wisdom: 'Wisdom',
 }
 
 function resolveActionableMainStage(game, suggestion) {

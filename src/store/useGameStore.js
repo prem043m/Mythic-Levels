@@ -7,6 +7,7 @@ import {
 import { applySettings } from '@/services/settings/settings'
 import { api, getAuth, setAuth, setUnauthorizedHandler } from '@/services/api/client'
 import { clearQuestTimers } from '@/services/quests/questStatus'
+import { clearCoachHistory } from '@/services/coach/history'
 import { createCommitmentOutbox } from '@/services/commitments/outbox'
 import { todayKey } from '@/utils/dates'
 
@@ -228,11 +229,28 @@ export const useGameStore = create((set, get) => {
   hydrateServerProgression(serverState) {
     const { game } = get()
     if (!game || !serverState) return
+    const mergedReflections = (() => {
+      const clientList = Array.isArray(game.progress?.reflections) ? game.progress.reflections : []
+      const serverList = Array.isArray(serverState.progress?.reflections) ? serverState.progress.reflections : []
+      const seenIds = new Set()
+      const seenQuests = new Set()
+      const out = []
+      for (const item of [...serverList, ...clientList]) {
+        if (!item || !item.id) continue
+        if (seenIds.has(item.id)) continue
+        if (item.questId && seenQuests.has(item.questId)) continue
+        seenIds.add(item.id)
+        if (item.questId) seenQuests.add(item.questId)
+        out.push(item)
+      }
+      return out
+    })()
+
     const nextProgress = serverState.progress
       ? {
         ...serverState.progress,
         dailyPlans: game.progress?.dailyPlans || {},
-        reflections: game.progress?.reflections || [],
+        reflections: mergedReflections,
       }
       : game.progress
     const next = dedupe({
@@ -665,6 +683,7 @@ export const useGameStore = create((set, get) => {
       setAuth(null)
       storage.clear()
       clearQuestTimers()
+      clearCoachHistory()
       localSaveVersion += 1
       const freshState = createInitialState({ name: 'Seeker' })
       set({

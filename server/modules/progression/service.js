@@ -670,6 +670,37 @@ export async function submitStageServer({
     }
   }
 
+  // Ensure sealed stage reflection is recorded once in progress.reflections with pathway, gateTitle, stage, tier & overallScore
+  if (Array.isArray(finalState.progress?.reflections)) {
+    const pathway = gate?.arcana || (typeof gateId === 'string' ? gateId.split('-')[0] : null)
+    const seenKeys = new Set()
+    finalState.progress.reflections = finalState.progress.reflections
+      .map((entry) => {
+        if (entry?.questId === questId) {
+          return {
+            ...entry,
+            pathway,
+            gateTitle: gate?.name || entry.gateTitle || '',
+            stage: dayNum || entry.stage || null,
+            tier: rubric.tier,
+            overallScore: rubric.overallScore,
+          }
+        }
+        return entry
+      })
+      .filter((entry) => {
+        if (!entry) return false
+        const dedupeKey = entry.gateId && (entry.stage || entry.questId)
+          ? `${entry.gateId}::${entry.stage || entry.questId}::${entry.dateKey || ''}`
+          : entry.questId
+            ? `quest::${entry.questId}`
+            : `text::${entry.dateKey || ''}::${entry.gateId || ''}::${String(entry.text || '').trim().toLowerCase()}`
+        if (seenKeys.has(dedupeKey)) return false
+        seenKeys.add(dedupeKey)
+        return true
+      })
+  }
+
   const submissionId = crypto.randomUUID()
   const nowIso = clk.iso()
   const okPayload = {

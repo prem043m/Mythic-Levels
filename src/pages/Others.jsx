@@ -16,10 +16,136 @@ import {
 import { levelFromXp } from '@/services/progression/xp'
 import { GateEmblem } from '@/components/ProgressionIdentity'
 
+const PATHWAY_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'beast', label: 'Beast' },
+  { id: 'human', label: 'Human' },
+  { id: 'god', label: 'God' },
+  { id: 'personal', label: 'Personal Notes' },
+]
+
+const PATHWAY_LABELS = {
+  beast: 'Beast',
+  human: 'Human',
+  god: 'God',
+  personal: 'Personal Notes',
+}
+
+const TIER_RANK = { mythic: 4, gold: 3, silver: 2, bronze: 1 }
+
+const TIER_PILL_TONES = {
+  mythic: 'border-purple-400/45 bg-purple-400/15 text-purple-200',
+  gold: 'border-amber-300/50 bg-amber-300/15 text-amber-200',
+  silver: 'border-slate-300/40 bg-slate-300/15 text-slate-200',
+  bronze: 'border-orange-400/40 bg-orange-400/15 text-orange-200',
+}
+
+function resolvePathway(entry) {
+  if (!entry?.gateId) return 'personal'
+  const raw = String(entry.pathway || entry.gateId.split('-')[0] || '').toLowerCase()
+  if (raw === 'beast') return 'beast'
+  if (raw === 'human') return 'human'
+  if (raw === 'sage' || raw === 'god') return 'god'
+  return 'personal'
+}
+
 export function Journal() {
   const { game, addReflection, removeReflection } = useGameStore()
   const [t, setT] = useState('')
-  const list = game.progress.reflections
+  const [pathwayFilter, setPathwayFilter] = useState('all')
+
+  const storedList = Array.isArray(game.progress.reflections) ? game.progress.reflections : []
+  const gateBackfill = Object.entries(game.progress.gates || {}).flatMap(([gateId, rec]) => {
+    const gate = getGateById(gateId)
+    return Object.entries(rec?.days || {})
+      .filter(([, entry]) => entry?.completedAt && entry?.reflection)
+      .map(([dayNum, entry]) => ({
+        id: `gate-${gateId}-day-${dayNum}`,
+        gateId,
+        questId: `${gateId}-day-${dayNum}`,
+        pathway: gate?.arcana || gateId.split('-')[0],
+        gateTitle: gate?.name || gateId,
+        stage: Number(dayNum),
+        tier: entry.semanticEvaluation?.tier || null,
+        overallScore: entry.semanticEvaluation?.overallScore ?? null,
+        text: entry.reflection,
+        at: entry.completedAt,
+        dateKey: entry.completedDate || String(entry.completedAt).slice(0, 10),
+        derivedFromGate: true,
+      }))
+  })
+
+  // Normalize & deduplicate across stored reflections and gate backfill
+  const dedupedList = (() => {
+    const byKey = new Map()
+    for (const raw of [...storedList, ...gateBackfill]) {
+      if (!raw || !raw.text) continue
+      const gateObj = raw.gateId ? getGateById(raw.gateId) : null
+      const stageMatch = typeof raw.questId === 'string' ? raw.questId.match(/-day-(\d+)$/) : null
+      const stageNum = raw.stage ?? (stageMatch ? Number(stageMatch[1]) : null)
+      const gateDayEval = raw.gateId && stageNum
+        ? game.progress.gates?.[raw.gateId]?.days?.[stageNum]?.semanticEvaluation
+        : null
+      const normalized = {
+        ...raw,
+        pathway: resolvePathway(raw),
+        gateTitle: raw.gateTitle || gateObj?.name || (raw.gateId || 'Personal Notes'),
+        stage: stageNum,
+        tier: raw.tier || gateDayEval?.tier || null,
+        overallScore: raw.overallScore ?? gateDayEval?.overallScore ?? null,
+      }
+      const normText = String(normalized.text).trim().toLowerCase()
+      const textKey = `${normalized.dateKey || ''}::${normalized.gateId || 'personal'}::${normText}`
+      const existing = byKey.get(textKey)
+      if (!existing) {
+        byKey.set(textKey, normalized)
+      } else {
+        // Prefer the entry with tier/score or non-derived id
+        const existingRank = (existing.tier ? 2 : 0) + (existing.derivedFromGate ? 0 : 1)
+        const nextRank = (normalized.tier ? 2 : 0) + (normalized.derivedFromGate ? 0 : 1)
+        if (nextRank > existingRank) {
+          byKey.set(textKey, { ...existing, ...normalized, id: existing.derivedFromGate ? normalized.id : existing.id })
+        }
+      }
+    }
+    return [...byKey.values()].sort((a, b) => {
+      const ka = String(a.at || a.dateKey || '')
+      const kb = String(b.at || b.dateKey || '')
+      return kb.localeCompare(ka)
+    })
+  })()
+
+  const filteredList = pathwayFilter === 'all'
+    ? dedupedList
+    : dedupedList.filter((item) => item.pathway === pathwayFilter)
+
+  // Group by Gate (or Personal Notes), newest activity first
+  const gateGroups = (() => {
+    const groups = new Map()
+    for (const item of filteredList) {
+      const groupKey = item.gateId || 'personal'
+      if (!groups.has(groupKey)) {
+        groups.set(groupKey, {
+          key: groupKey,
+          gateId: item.gateId || null,
+          pathway: item.pathway,
+          title: item.gateId ? item.gateTitle : 'Personal Notes',
+          entries: [],
+          latestAt: String(item.at || item.dateKey || ''),
+          highestTier: null,
+        })
+      }
+      const group = groups.get(groupKey)
+      group.entries.push(item)
+      const tKey = String(item.at || item.dateKey || '')
+      if (tKey.localeCompare(group.latestAt) > 0) group.latestAt = tKey
+      const tRank = TIER_RANK[String(item.tier || '').toLowerCase()] || 0
+      const curRank = TIER_RANK[String(group.highestTier || '').toLowerCase()] || 0
+      if (tRank > curRank) group.highestTier = String(item.tier).toLowerCase()
+    }
+    return [...groups.values()].sort((a, b) => b.latestAt.localeCompare(a.latestAt))
+  })()
+
   return (
     <div className="space-y-4">
       <Panel>
@@ -36,22 +162,106 @@ export function Journal() {
           Save
         </Btn>
       </Panel>
-      {list.length === 0 && <p className="text-muted">No reflections yet. Quest reflections you write appear in each Gate’s record.</p>}
-      {list.map((r) => (
-        <Panel key={r.id}>
-          <p className="text-xs text-muted">{r.dateKey}{r.gateId && getGateById(r.gateId) ? <span className="inline-progression-identity"><GateEmblem gateId={r.gateId} size="tiny" state="completed" /> · {getGateById(r.gateId).name}</span> : ''}</p>
-          <p className="whitespace-pre-wrap">{r.text}</p>
-          <Btn
-            variant="ghost"
-            className="mt-2 text-sm"
-            onClick={() => {
-              if (confirm('Delete this reflection?')) removeReflection(r.id)
-            }}
-          >
-            Delete
-          </Btn>
-        </Panel>
-      ))}
+
+      {/* Pathway Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter chronicle by pathway">
+        {PATHWAY_FILTERS.map((tab) => {
+          const active = pathwayFilter === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setPathwayFilter(tab.id)}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                active
+                  ? 'border-[var(--aura-accent)]/50 bg-[var(--aura-accent)]/15 text-[var(--aura-accent)]'
+                  : 'border-white/10 bg-white/[0.03] text-muted hover:text-ink hover:border-white/20'
+              }`}
+            >
+              {tab.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {gateGroups.length === 0 && (
+        <p className="text-muted text-sm">No reflections yet. Quest reflections you write appear in each Gate’s record.</p>
+      )}
+
+      <div className="space-y-3">
+        {gateGroups.map((group) => {
+          const highestTierKey = group.highestTier
+          const highestTone = highestTierKey ? TIER_PILL_TONES[highestTierKey] : null
+          return (
+            <Panel key={group.key} className="bg-[#0f0c16]/75 border-white/10 p-0 overflow-hidden">
+              <details open className="group">
+                <summary className="cursor-pointer select-none list-none px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {group.gateId && <GateEmblem gateId={group.gateId} size="tiny" state="completed" />}
+                    <span className="rounded-md border border-white/12 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.14em] text-muted shrink-0">
+                      {PATHWAY_LABELS[group.pathway] || 'Pathway'}
+                    </span>
+                    <span className="font-display text-sm sm:text-base text-ink truncate">
+                      {PATHWAY_LABELS[group.pathway]} · {group.title}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-xs font-mono tabular-nums">
+                    <span className="text-muted">
+                      {group.entries.length} {group.entries.length === 1 ? 'entry' : 'entries'}
+                    </span>
+                    {highestTierKey && highestTone && (
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${highestTone}`}>
+                        {highestTierKey.toUpperCase()}
+                      </span>
+                    )}
+                    <span aria-hidden="true" className="text-muted text-xs">▾</span>
+                  </div>
+                </summary>
+
+                <ul className="divide-y divide-white/8 border-t border-white/8 px-5">
+                  {group.entries.map((r) => {
+                    const tierKey = r.tier && r.tier !== 'none' ? String(r.tier).toLowerCase() : null
+                    const tierTone = tierKey ? TIER_PILL_TONES[tierKey] : null
+                    return (
+                      <li key={r.id} className="py-3.5 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                            <span className="text-muted">{r.dateKey}</span>
+                            {r.stage ? (
+                              <span className="rounded border border-white/12 bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-ink">
+                                Stage {r.stage}
+                              </span>
+                            ) : null}
+                            {tierKey && tierTone && (
+                              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${tierTone}`}>
+                                {tierKey.toUpperCase()}{typeof r.overallScore === 'number' ? ` · ${r.overallScore}/100` : ''}
+                              </span>
+                            )}
+                          </div>
+                          {!r.derivedFromGate && (
+                            <Btn
+                              variant="ghost"
+                              className="px-2.5 py-1 min-h-0 text-xs"
+                              onClick={() => {
+                                if (confirm('Delete this reflection?')) removeReflection(r.id)
+                              }}
+                            >
+                              Delete
+                            </Btn>
+                          )}
+                        </div>
+                        <p className="whitespace-pre-wrap text-sm text-ink/90 leading-relaxed">{r.text}</p>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </details>
+            </Panel>
+          )
+        })}
+      </div>
     </div>
   )
 }
