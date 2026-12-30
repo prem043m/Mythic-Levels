@@ -5,24 +5,25 @@ import { Btn } from '@/components/ui'
 import { encodeQrMatrix } from '@/utils/qrSvg'
 
 export function buildInviteLink(handleOrName) {
-  const fallbackOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173'
-  const rawBase = import.meta.env?.VITE_PUBLIC_APP_URL || fallbackOrigin
+  const rawBase = import.meta.env?.VITE_PUBLIC_URL || 'https://mythic-levels.vercel.app'
   const baseUrl = String(rawBase).replace(/\/$/, '')
+  const username = String(handleOrName || 'seeker').trim() || 'seeker'
   const slug = encodeURIComponent(
-    String(handleOrName || 'seeker')
+    username
       .toLowerCase()
       .trim()
       .replace(/\s+/g, '-')
       .replace(/[^a-z0-9._-]/g, '') || 'seeker',
   )
-  const inviteUrl = `${baseUrl}/#/?ref=${slug}`
+  const encodedUsername = encodeURIComponent(username)
+  const inviteUrl = `${baseUrl}/?ref=${encodedUsername}#/`
   let shortLabel = inviteUrl
   try {
-    shortLabel = `${new URL(baseUrl).host}/#/?ref=${slug}`
+    shortLabel = `${new URL(baseUrl).host}/?ref=${encodedUsername}#/`
   } catch {
     shortLabel = inviteUrl
   }
-  return { inviteUrl, shortLabel, slug }
+  return { inviteUrl, shortLabel, slug, username }
 }
 
 function QrCodeSvg({ value }) {
@@ -55,9 +56,11 @@ export default function InviteCard() {
   const completedGates = Object.values(progress.gates || {}).filter((g) => g?.completedAt).length
   const currentGateNum = player.currentGate || 1
   const seekerName = player.name || auth?.username || 'Seeker'
-  const { inviteUrl, shortLabel, slug } = buildInviteLink(auth?.username || seekerName)
+  const { inviteUrl, shortLabel, slug, username } = buildInviteLink(auth?.username || seekerName)
   const inviteCode = `${slug.toUpperCase().slice(0, 10)}-GATE${currentGateNum}`
-  const challengeText = `I'm on Gate ${currentGateNum} · Level ${level.level} (${completedGates} / 27 Gates) in MYTHIC LEVELS. Walk Gate ${currentGateNum} with me: ${inviteUrl}`
+  const rankTitle = player.title || 'The Seeker'
+  const challengeText = `I just unlocked Gate 1 on MYTHIC LEVELS (27 Gates total). Think you can beat my 7-day streak? Enter with my pass ${inviteCode}: ${inviteUrl}`
+  const [shareCardStatus, setShareCardStatus] = useState('')
 
   const markCopied = (key) => {
     setCopiedKey(key)
@@ -77,9 +80,8 @@ export default function InviteCard() {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: `Walk Gate ${currentGateNum} with ${seekerName}`,
+          title: 'MYTHIC LEVELS — The 27 Gates',
           text: challengeText,
-          url: inviteUrl,
         })
         return
       } catch {
@@ -91,6 +93,157 @@ export default function InviteCard() {
 
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(challengeText)}`
   const xHref = `https://twitter.com/intent/tweet?text=${encodeURIComponent(challengeText)}`
+
+  const downloadShareCard = async () => {
+    try {
+      if (document.fonts?.ready) await document.fonts.ready
+      const treeSvg = document.getElementById('yggdrasilSvg')
+      if (!(treeSvg instanceof SVGSVGElement)) {
+        throw new Error('The World Tree background is unavailable.')
+      }
+
+      const treeArt = treeSvg.cloneNode(true)
+      treeArt.setAttribute('width', '720')
+      treeArt.setAttribute('height', '462')
+      treeArt.removeAttribute('class')
+      const svgBlob = new Blob([new XMLSerializer().serializeToString(treeArt)], {
+        type: 'image/svg+xml;charset=utf-8',
+      })
+      const svgUrl = URL.createObjectURL(svgBlob)
+      const image = new Image()
+      image.onload = () => {
+        try {
+          const canvas = document.createElement('canvas')
+          canvas.width = 1200
+          canvas.height = 630
+          const context = canvas.getContext('2d')
+          if (!context) throw new Error('Canvas is unavailable in this browser.')
+
+          const theme = getComputedStyle(document.documentElement)
+          const color = (token, fallback) => theme.getPropertyValue(token).trim() || fallback
+          const obsidian = color('--color-obsidian', '#0d0b14')
+          const surface = color('--color-surface-base', '#090812')
+          const ancient = color('--color-ancient', '#c8a96b')
+          const ancientDim = color('--color-ancient-dim', '#8a7344')
+          const ink = color('--color-ink', '#ebe7dc')
+          const muted = color('--color-muted', '#aba498')
+          const hairline = color('--color-hairline', 'rgba(255,255,255,0.08)')
+          const displayFont = color('--font-display', '"Cinzel", Georgia, serif')
+          const bodyFont = color('--font-body', '"Source Sans 3", Arial, sans-serif')
+          const monoFont = color('--font-mono', 'ui-monospace, monospace')
+          const toRgba = (hex, alpha) => {
+            const value = hex.replace('#', '')
+            const parsed = Number.parseInt(value, 16)
+            return `rgba(${(parsed >> 16) & 255}, ${(parsed >> 8) & 255}, ${parsed & 255}, ${alpha})`
+          }
+
+          const base = context.createLinearGradient(0, 0, 1200, 630)
+          base.addColorStop(0, obsidian)
+          base.addColorStop(1, surface)
+          context.fillStyle = base
+          context.fillRect(0, 0, canvas.width, canvas.height)
+          const glow = context.createRadialGradient(600, 280, 12, 600, 300, 540)
+          glow.addColorStop(0, toRgba(ancient, 0.14))
+          glow.addColorStop(0.42, toRgba(ancient, 0.045))
+          glow.addColorStop(1, toRgba(ancient, 0))
+          context.fillStyle = glow
+          context.fillRect(0, 0, canvas.width, canvas.height)
+
+          context.globalAlpha = 0.23
+          context.drawImage(image, 145, 24, 910, 584)
+          context.globalAlpha = 1
+
+          context.textAlign = 'center'
+          context.textBaseline = 'alphabetic'
+          context.font = `500 14px ${monoFont}`
+          context.fillStyle = ancient
+          context.fillText('MYTHIC LEVELS', 600, 86)
+          context.strokeStyle = hairline
+          context.lineWidth = 1
+          context.beginPath()
+          context.moveTo(96, 81)
+          context.lineTo(430, 81)
+          context.moveTo(770, 81)
+          context.lineTo(1104, 81)
+          context.stroke()
+
+          context.fillStyle = ink
+          context.font = `600 56px ${displayFont}`
+          context.fillText('MASTER YOURSELF', 600, 220, 980)
+          context.fillStyle = muted
+          context.font = `400 20px ${bodyFont}`
+          context.fillText('Turn daily reflection into lasting discipline, clarity, and real growth.', 600, 270, 1040)
+
+          context.strokeStyle = hairline
+          context.beginPath()
+          context.moveTo(88, 402)
+          context.lineTo(1112, 402)
+          context.stroke()
+
+          const footerColumns = [
+            { label: 'INVITED BY', value: username },
+            { label: 'LEVEL', value: `Lv ${level.level} · ${rankTitle}` },
+            { label: 'GATES', value: `${completedGates} / 27` },
+            { label: 'PASS', value: inviteCode },
+          ]
+          const columnWidth = 256
+          footerColumns.forEach((item, index) => {
+            const center = 88 + columnWidth * index + columnWidth / 2
+            if (index > 0) {
+              context.beginPath()
+              context.moveTo(88 + columnWidth * index, 422)
+              context.lineTo(88 + columnWidth * index, 492)
+              context.stroke()
+            }
+            context.textAlign = 'center'
+            context.font = `500 11px ${monoFont}`
+            context.fillStyle = ancientDim
+            context.fillText(item.label, center, 444)
+            context.font = `500 17px ${monoFont}`
+            context.fillStyle = index === 1 ? ancient : ink
+            context.fillText(item.value, center, 478, 232)
+          })
+
+          context.fillStyle = muted
+          context.font = `400 13px ${monoFont}`
+          context.fillText(inviteUrl.split('#')[0].replace(/^https?:\/\//, ''), 600, 591)
+
+          canvas.toBlob((blob) => {
+            if (!blob) {
+              setShareCardStatus('Could not create the share card image. Please try again.')
+              return
+            }
+            try {
+              const downloadUrl = URL.createObjectURL(blob)
+              const link = document.createElement('a')
+              link.href = downloadUrl
+              link.download = 'mythic-levels-invitation.png'
+              link.click()
+              URL.revokeObjectURL(downloadUrl)
+              setShareCardStatus('Share card downloaded as PNG.')
+            } catch (error) {
+              console.error('Unable to download invitation share card:', error)
+              setShareCardStatus('Could not create the share card image. Please try again.')
+            }
+          }, 'image/png')
+        } catch (error) {
+          console.error('Unable to create invitation share card:', error)
+          setShareCardStatus('Could not create the share card image. Please try again.')
+        } finally {
+          URL.revokeObjectURL(svgUrl)
+        }
+      }
+      image.onerror = () => {
+        URL.revokeObjectURL(svgUrl)
+        console.error('Unable to load the World Tree artwork for the share card.')
+        setShareCardStatus('Could not create the share card image. Please try again.')
+      }
+      image.src = svgUrl
+    } catch (error) {
+      console.error('Unable to create invitation share card:', error)
+      setShareCardStatus('Could not create the share card image. Please try again.')
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -136,6 +289,14 @@ export default function InviteCard() {
 
           {/* Action Row */}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <Btn
+              type="button"
+              variant="ghost"
+              className="min-h-0 py-2 px-3 text-xs border border-amber-300/40 bg-amber-300/10 text-amber-100 hover:bg-amber-300/20"
+              onClick={downloadShareCard}
+            >
+              Download Share Card
+            </Btn>
             <a
               href={whatsappHref}
               target="_blank"
@@ -165,6 +326,7 @@ export default function InviteCard() {
               {showQr ? 'Hide QR' : 'Show QR'}
             </Btn>
           </div>
+          {shareCardStatus && <p role="status" className="text-xs text-amber-200">{shareCardStatus}</p>}
         </div>
       </div>
 
