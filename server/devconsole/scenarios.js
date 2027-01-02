@@ -4,6 +4,7 @@ import { createApp } from '../index.js'
 import { openDb } from '../db.js'
 import { markVerified } from '../auth.js'
 import { createInitialState } from '@/services/progression/engine'
+import { createMockEmailProvider } from '../emailService.js'
 
 async function executeStep({
   name,
@@ -1234,6 +1235,70 @@ export async function runScenario(scenarioId, { db: externalDb = null, clock = n
       } finally {
         try { progSrv.close() } catch {}
         try { progDb.close() } catch {}
+      }
+    } else if (scenarioId === 'signup-notify') {
+      const stubDelivery = createMockEmailProvider()
+      const notifyDb = openDb(':memory:')
+      const notifyApp = createApp({
+        db: notifyDb,
+        staticDir: process.cwd(),
+        otpVerifierSecret: 'scenario-otp-secret-at-least-32-bytes-long',
+        emailProvider: stubDelivery,
+        semanticLabEnv: { ADMIN_NOTIFY_EMAIL: 'admin-stub@dev.local' },
+      })
+      const notifySrv = http.createServer(notifyApp)
+      await new Promise((res) => notifySrv.listen(0, '127.0.0.1', res))
+      const notifyBase = `http://127.0.0.1:${notifySrv.address().port}`
+      try {
+        const reg = await executeStep({
+          name: 'POST /api/auth/register triggers account.registered',
+          method: 'POST',
+          path: '/api/auth/register',
+          body: { username: 'notify_seeker', password: 'StrongPassword123!', email: 'notify@dev.local' },
+          expectedStatus: 200,
+          baseUrl: notifyBase,
+          steps,
+        })
+        const adminRegistered = stubDelivery.outbox.filter((m) => m.to === 'admin-stub@dev.local' && m.subject.includes('account.registered'))
+        steps.push({
+          name: 'Stub transport received account.registered for admin',
+          status: adminRegistered.length === 1 ? 'PASS' : 'FAIL',
+          method: 'ASSERT',
+          path: 'outbox',
+          expectedStatus: 200,
+          actualStatus: adminRegistered.length === 1 ? 200 : 500,
+          errorCode: adminRegistered.length === 1 ? null : 'MISSING_ADMIN_NOTIFY',
+          requestId: null,
+          durationMs: 0,
+        })
+        const verifyMsg = stubDelivery.outbox.find((m) => m.to === 'notify@dev.local')
+        const tokMatch = verifyMsg?.text?.match(/token=([A-Za-z0-9._-]+)/)
+        if (reg.responseData?.token && tokMatch?.[1]) {
+          await executeStep({
+            name: 'POST /api/auth/verify triggers account.verified',
+            method: 'POST',
+            path: '/api/auth/verify',
+            body: { token: tokMatch[1] },
+            expectedStatus: 200,
+            baseUrl: notifyBase,
+            steps,
+          })
+          const adminVerified = stubDelivery.outbox.filter((m) => m.to === 'admin-stub@dev.local' && m.subject.includes('account.verified'))
+          steps.push({
+            name: 'Stub transport received account.verified for admin',
+            status: adminVerified.length === 1 ? 'PASS' : 'FAIL',
+            method: 'ASSERT',
+            path: 'outbox',
+            expectedStatus: 200,
+            actualStatus: adminVerified.length === 1 ? 200 : 500,
+            errorCode: adminVerified.length === 1 ? null : 'MISSING_ADMIN_VERIFY_NOTIFY',
+            requestId: null,
+            durationMs: 0,
+          })
+        }
+      } finally {
+        try { notifySrv.close() } catch {}
+        try { notifyDb.close() } catch {}
       }
     } else {
       steps.push({

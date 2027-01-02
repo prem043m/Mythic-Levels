@@ -10,13 +10,16 @@ import {
   normalizeLoadedState,
 } from '@/services/progression/engine'
 import { getGateById, getQuest } from '@/data/catalog'
+import { generateDailyPlan } from '@/services/quests/dailyPlan'
 import {
   detectDeterministicCopyPaste,
   evaluateJudgeV2Result,
 } from '../../progression/semanticJudgeV2.js'
 import { createGeminiJudgeV2 } from '../../geminiSemanticJudgeV2.js'
 import { scoreDeterministicFallback, scoreFromJudgeV2 } from './scoring.js'
+import { transitionDailyQuest } from './domain/dailyQuestMachine.js'
 import { transitionStageAttempt } from './domain/stageAttemptMachine.js'
+import { notifyAdminEvent } from '../adminNotify/service.js'
 
 /**
  * State Ownership Boundary (Vertical Slice V1):
@@ -43,6 +46,39 @@ export const SERVER_OWNED_PLAYER_FIELDS = Object.freeze([
   'achievements',
 ])
 
+export const DEFAULT_TIME_ZONE = 'Asia/Kolkata'
+
+function canonicalTimeZone(tz) {
+  if (typeof tz !== 'string' || !tz.trim() || tz.length > 100) return null
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz.trim() }).resolvedOptions().timeZone
+  } catch {
+    return null
+  }
+}
+
+export function dateKeyInTimeZone(dateInput, timeZone = DEFAULT_TIME_ZONE) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput)
+  const tz = canonicalTimeZone(timeZone) || DEFAULT_TIME_ZONE
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d)
+}
+
+export function getPlayerTimeZone(db, userId, state = null) {
+  try {
+    const row = db.prepare('select time_zone from user_settings where user_id=?').get(userId)
+    const fromDb = canonicalTimeZone(row?.time_zone)
+    if (fromDb) return fromDb
+  } catch {
+    // ignore
+  }
+  return canonicalTimeZone(state?.settings?.timeZone) || DEFAULT_TIME_ZONE
+}
+
 export function isServerProgressionEnabled(env = process.env) {
   return env?.SERVER_PROGRESSION === '1'
 }
@@ -61,6 +97,32 @@ export function areSemanticDecisionsApproved(approvalsPath = null) {
     return false
   }
 }
+
+export function isRitualMinimumApproved(approvalsPath = null) {
+  try {
+    const filePath = approvalsPath || path.resolve(process.cwd(), 'config', 'approvals.json')
+    if (!fs.existsSync(filePath)) return false
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    return Boolean(parsed['D-16'])
+  } catch {
+    return false
+  }
+}
+
+export const SIDE_QUEST_REWARD_PROPOSAL = Object.freeze({
+  approved: false,
+  afternoonBaseXp: 12,
+  eveningBaseXp: 8,
+  dailyCapXp: 20,
+})
+
+export const QUEST_COPY = Object.freeze({
+  tooShort: 'Take a little more time with this practice. You can complete it once the minimum sitting time is reached.',
+  lapsed: 'Yesterday’s practice closed without penalty. Nothing you earned was lost — restart gently whenever you are ready.',
+  reEntry: 'A gentle restart is ready. Accept when you want to begin today’s step.',
+  overdue: 'The planned window has passed. Take the time you need — there is no penalty.',
+  rewardPendingApproval: 'Completes with no XP reward yet (side-quest rewards await owner approval).',
+})
 
 export function getSemanticGatesStatus({ db = null, userId = null, env = process.env, approvalOverride = null } = {}) {
   const approvalsOk = approvalOverride === false
@@ -174,12 +236,17 @@ export function ensureProgressionState(db, userId, clock) {
 
 export function getProgressionToday({ db, userId, clock, env = process.env }) {
   const clk = asClock(clock)
-  const dateKey = clk.iso().slice(0, 10)
   const hasSave = Boolean(
     db.prepare('select 1 from saves where user_id=?').get(userId)
     || db.prepare('select 1 from progression_state where user_id=?').get(userId),
   )
-  const { state, revision, legacyImportedAt } = ensureProgressionState(db, userId, clk)
+  const ensured = ensureProgressionState(db, userId, clk)
+  const timeZone = getPlayerTimeZone(db, userId, ensured.state)
+  const dateKey = dateKeyInTimeZone(clk.now(), timeZone)
+  const reconciled = reconcileDailyQuests(db, userId, ensured.state, clk, { timeZone })
+  const state = reconciled.state
+  const revision = reconciled.revision ?? ensured.revision
+  const legacyImportedAt = ensured.legacyImportedAt
   const arcana = state.player?.currentArcana || 'beast'
   const gateNum = state.player?.currentGate || 1
   const gates = state.progress?.gates || {}
@@ -233,6 +300,7 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
 
   return {
     dateKey,
+    timeZone,
     revision,
     hasSave,
     legacyImportedAt,
@@ -256,6 +324,10 @@ export function getProgressionToday({ db, userId, clock, env = process.env }) {
     completedTodayCount,
     dailyStageLimit: 1,
     nextStage: nextStage ? { id: nextStage.id, day: nextStage.day, title: nextStage.title } : null,
+    dailyQuests: state.progress?.dailyQuests?.[dateKey] || {},
+    lapsedQuests: collectLapsedQuests(state, dateKey),
+    sideQuestRewardProposal: SIDE_QUEST_REWARD_PROPOSAL,
+    ritualMinimumApproved: isRitualMinimumApproved(),
     ...(isServerProgressionEnabled(env)
       ? { state: { player: state.player, progress: state.progress } }
       : {}),
@@ -358,6 +430,7 @@ export async function submitStageServer({
   body,
   clock,
   env = process.env,
+  delivery = null,
   getSemanticProvider = null,
   approvalOverride = false,
 }) {
@@ -399,8 +472,10 @@ export async function submitStageServer({
   sm = transitionStageAttempt(sm.state, 'START_EVALUATION')
   const evaluatingState = sm.state
 
-  const dateKey = clk.iso().slice(0, 10)
-  const { state: currentState } = ensureProgressionState(db, userId, clk)
+  const ensured = ensureProgressionState(db, userId, clk)
+  const currentState = ensured.state
+  const timeZone = getPlayerTimeZone(db, userId, currentState)
+  const dateKey = dateKeyInTimeZone(clk.now(), timeZone)
 
   // Apply user's stored difficulty if present
   const found = getQuest(gateId, questId)
@@ -807,6 +882,466 @@ export async function submitStageServer({
       ) values(?, ?, 'stage-submission', ?, 200, ?, ?)
     `).run(userId, key, requestHash, JSON.stringify(okPayload), nowIso)
 
+    db.exec('commit')
+    const acceptedCount = db.prepare("select count(*) as c from stage_evaluations where user_id=? and decision='ACCEPTED'").get(userId)?.c || 0
+    if (acceptedCount === 1) {
+      await notifyAdminEvent({
+        db,
+        delivery,
+        eventId: `progression.first-stage-accepted:${userId}`,
+        kind: 'progression.first-stage-accepted',
+        userId,
+        clock: clk,
+        env,
+      })
+    }
+    return { status: 200, body: okPayload }
+  } catch (err) {
+    db.exec('rollback')
+    throw err
+  }
+}
+
+const QUEST_SLOTS = ['morning', 'afternoon', 'evening']
+
+function isMorningCanonicallyDone(state, dateKey, planItem) {
+  if (!planItem) return false
+  const arcana = state.player?.currentArcana || 'beast'
+  const gates = state.progress?.gates || {}
+  const activeGateId = Object.keys(gates).find((id) => gates[id]?.unlocked && !gates[id]?.completedAt) || `${arcana}-01`
+  const gateRecord = gates[activeGateId]
+  const gate = getGateById(activeGateId)
+  if (!gateRecord || !gate) return false
+  if (planItem.kind === 'boss') return Boolean(gateRecord.bossCompletedAt)
+  const found = getQuest(gate.id, planItem.id)
+  if (found?.kind === 'day' && found.quest?.day) {
+    return Boolean(gateRecord.days?.[found.quest.day]?.completedAt || gateRecord.days?.[found.quest.day]?.completedDate === dateKey)
+  }
+  return false
+}
+
+function buildQuestSlot(slot, planItem, dateKey, state, nowIso) {
+  const durationMinutes = Math.max(1, Number(planItem.minutes) || 15)
+  const minDurationSeconds = Math.max(60, Math.round(durationMinutes * 60 * 0.8))
+  const completedToday = slot === 'morning' && isMorningCanonicallyDone(state, dateKey, planItem)
+  const proposedRewardXp = slot === 'afternoon'
+    ? SIDE_QUEST_REWARD_PROPOSAL.afternoonBaseXp
+    : slot === 'evening'
+      ? SIDE_QUEST_REWARD_PROPOSAL.eveningBaseXp
+      : 0
+
+  return {
+    questId: planItem.id,
+    slot,
+    kind: planItem.kind || (slot === 'morning' ? 'main' : 'secondary'),
+    title: planItem.title || '',
+    task: planItem.task || '',
+    source: planItem.source || null,
+    whyThisQuest: planItem.whyThisQuest || null,
+    dateKey,
+    status: completedToday ? 'completed' : 'suggested',
+    durationMinutes,
+    minDurationSeconds,
+    acceptedAt: null,
+    startedAt: null,
+    deadlineAt: null,
+    completedAt: completedToday ? nowIso : null,
+    lapsedAt: null,
+    reEntryAt: null,
+    rewardPendingApproval: slot !== 'morning',
+    proposedRewardXp,
+    awardedXp: 0,
+  }
+}
+
+function insertQuestLedgerEvent(db, { userId, entryType, questId, metadata, createdAt }) {
+  db.prepare(`
+    insert into reward_ledger(
+      id, user_id, submission_id, entry_type, gate_id, quest_id,
+      xp, cp, ap, mp, sp, dp, kp, metadata_json, created_at
+    ) values(?, ?, null, ?, null, ?, 0, 0, 0, 0, 0, 0, 0, ?, ?)
+  `).run(
+    crypto.randomUUID(),
+    userId,
+    entryType,
+    questId || null,
+    JSON.stringify(metadata || {}),
+    createdAt,
+  )
+}
+
+function collectLapsedQuests(state, currentDateKey) {
+  const dailyQuests = state.progress?.dailyQuests
+  if (!dailyQuests || typeof dailyQuests !== 'object') return []
+  const lapsed = []
+  for (const [dKey, slots] of Object.entries(dailyQuests)) {
+    if (dKey >= currentDateKey || !slots || typeof slots !== 'object') continue
+    for (const slotName of QUEST_SLOTS) {
+      const q = slots[slotName]
+      if (q && (q.status === 'lapsed' || q.status === 're-entry')) {
+        lapsed.push(q)
+      }
+    }
+  }
+  return lapsed.sort((a, b) => String(b.dateKey).localeCompare(String(a.dateKey))).slice(0, 6)
+}
+
+export function reconcileDailyQuests(db, userId, inputState, clock, { inTransaction = false, timeZone = null } = {}) {
+  const clk = asClock(clock)
+  const nowIso = clk.iso()
+  const tz = canonicalTimeZone(timeZone) || getPlayerTimeZone(db, userId, inputState)
+  const todayKey = dateKeyInTimeZone(clk.now(), tz)
+  const state = structuredClone(inputState)
+  if (!state.progress || typeof state.progress !== 'object') state.progress = {}
+  if (!state.progress.dailyQuests || typeof state.progress.dailyQuests !== 'object') {
+    state.progress.dailyQuests = {}
+  }
+
+  let changed = false
+  const lapsedEvents = []
+
+  // 1. Lazy lapse on read for any prior day's suggested or active quests
+  for (const [dKey, slots] of Object.entries(state.progress.dailyQuests)) {
+    if (dKey >= todayKey || !slots || typeof slots !== 'object') continue
+    for (const slotName of QUEST_SLOTS) {
+      const slotObj = slots[slotName]
+      if (!slotObj || (slotObj.status !== 'suggested' && slotObj.status !== 'active')) continue
+      const sm = transitionDailyQuest(slotObj.status, 'LAPSE')
+      if (sm.ok) {
+        slotObj.status = sm.state
+        slotObj.lapsedAt = nowIso
+        changed = true
+        lapsedEvents.push({
+          questId: slotObj.questId,
+          metadata: { slot: slotName, dateKey: dKey, reason: 'DAY_ROLLED_OVER' },
+        })
+      }
+    }
+  }
+
+  // 2. Ensure today's quest slots exist
+  const plan = generateDailyPlan(state, todayKey)
+  if (!state.progress.dailyQuests[todayKey] || typeof state.progress.dailyQuests[todayKey] !== 'object') {
+    state.progress.dailyQuests[todayKey] = {}
+    changed = true
+  }
+  const todaySlots = state.progress.dailyQuests[todayKey]
+  for (const slotName of QUEST_SLOTS) {
+    const planItem = plan[slotName]
+    if (planItem && !todaySlots[slotName]) {
+      todaySlots[slotName] = buildQuestSlot(slotName, planItem, todayKey, state, nowIso)
+      changed = true
+    } else if (slotName === 'morning' && todaySlots.morning && todaySlots.morning.status !== 'completed') {
+      if (planItem && isMorningCanonicallyDone(state, todayKey, planItem)) {
+        todaySlots.morning.status = 'completed'
+        todaySlots.morning.completedAt = nowIso
+        changed = true
+      }
+    }
+  }
+
+  if (!changed) {
+    const row = db.prepare('select revision from progression_state where user_id=?').get(userId)
+    return { state, revision: row?.revision ?? 1, changed: false }
+  }
+
+  const persist = () => {
+    db.prepare(`
+      update progression_state
+      set state_json=?, revision=revision+1, updated_at=?
+      where user_id=?
+    `).run(JSON.stringify(state), nowIso, userId)
+    for (const ev of lapsedEvents) {
+      insertQuestLedgerEvent(db, {
+        userId,
+        entryType: 'QUEST_LAPSED',
+        questId: ev.questId,
+        metadata: ev.metadata,
+        createdAt: nowIso,
+      })
+    }
+    const row = db.prepare('select revision from progression_state where user_id=?').get(userId)
+    return { state, revision: row?.revision ?? 1, changed: true }
+  }
+
+  if (inTransaction) {
+    return persist()
+  }
+
+  db.exec('begin immediate')
+  try {
+    const out = persist()
+    db.exec('commit')
+    return out
+  } catch (err) {
+    db.exec('rollback')
+    throw err
+  }
+}
+
+function checkQuestIdempotency(db, userId, key, operation, requestHash) {
+  const existingReq = db.prepare(`
+    select operation, request_hash, response_status, response_json
+    from progression_idempotency where user_id=? and idempotency_key=?
+  `).get(userId, key)
+  if (!existingReq) return null
+  if (existingReq.operation !== operation || existingReq.request_hash !== requestHash) {
+    return { status: 409, body: { ok: false, error: 'idempotency-conflict' } }
+  }
+  return {
+    status: existingReq.response_status,
+    body: { ...JSON.parse(existingReq.response_json), idempotentReplay: true },
+  }
+}
+
+export function acceptDailyQuestServer({ db, userId, idempotencyKey, body, clock }) {
+  const clk = asClock(clock)
+  if (!validIdempotencyKey(idempotencyKey)) {
+    return { status: 400, body: { ok: false, error: 'invalid-idempotency-key' } }
+  }
+  const key = idempotencyKey.trim()
+  const slot = typeof body?.slot === 'string' ? body.slot : ''
+  if (!QUEST_SLOTS.includes(slot)) {
+    return { status: 400, body: { ok: false, error: 'invalid-request', message: 'slot must be morning, afternoon, or evening.' } }
+  }
+  const ensured = ensureProgressionState(db, userId, clk)
+  const timeZone = getPlayerTimeZone(db, userId, ensured.state)
+  const todayKey = dateKeyInTimeZone(clk.now(), timeZone)
+  const dateKey = typeof body?.dateKey === 'string' && body.dateKey ? body.dateKey : todayKey
+  const requestHash = hashRequestPayload({ slot, dateKey })
+  const cached = checkQuestIdempotency(db, userId, key, 'quest-accept', requestHash)
+  if (cached) return cached
+
+  db.exec('begin immediate')
+  try {
+    const rec = reconcileDailyQuests(db, userId, ensured.state, clk, { inTransaction: true, timeZone })
+    const state = rec.state
+    const slotObj = state.progress?.dailyQuests?.[dateKey]?.[slot]
+    if (!slotObj) {
+      db.exec('rollback')
+      return { status: 404, body: { ok: false, error: 'quest-not-found' } }
+    }
+    const sm = transitionDailyQuest(slotObj.status, 'ACCEPT')
+    if (!sm.ok) {
+      db.exec('rollback')
+      return { status: 409, body: { ok: false, error: 'INVALID_TRANSITION', status: slotObj.status } }
+    }
+    const nowIso = clk.iso()
+    const deadlineAt = new Date(clk.nowMs() + (Number(slotObj.durationMinutes) || 15) * 60000).toISOString()
+    slotObj.status = sm.state
+    slotObj.acceptedAt = nowIso
+    slotObj.startedAt = nowIso
+    slotObj.deadlineAt = deadlineAt
+
+    db.prepare(`
+      update progression_state
+      set state_json=?, revision=revision+1, updated_at=?
+      where user_id=?
+    `).run(JSON.stringify(state), nowIso, userId)
+    insertQuestLedgerEvent(db, {
+      userId,
+      entryType: 'QUEST_ACCEPTED',
+      questId: slotObj.questId,
+      metadata: { slot, dateKey, startedAt: nowIso, deadlineAt },
+      createdAt: nowIso,
+    })
+    const row = db.prepare('select revision from progression_state where user_id=?').get(userId)
+    const okPayload = {
+      ok: true,
+      slot,
+      dateKey,
+      quest: slotObj,
+      dailyQuests: state.progress.dailyQuests[todayKey] || {},
+      lapsedQuests: collectLapsedQuests(state, todayKey),
+      state: { player: state.player, progress: state.progress },
+      revision: row?.revision ?? 1,
+    }
+    db.prepare(`
+      insert into progression_idempotency(
+        user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
+      ) values(?, ?, 'quest-accept', ?, 200, ?, ?)
+    `).run(userId, key, requestHash, JSON.stringify(okPayload), nowIso)
+    db.exec('commit')
+    return { status: 200, body: okPayload }
+  } catch (err) {
+    db.exec('rollback')
+    throw err
+  }
+}
+
+export function restartDailyQuestServer({ db, userId, idempotencyKey, body, clock }) {
+  const clk = asClock(clock)
+  if (!validIdempotencyKey(idempotencyKey)) {
+    return { status: 400, body: { ok: false, error: 'invalid-idempotency-key' } }
+  }
+  const key = idempotencyKey.trim()
+  const slot = typeof body?.slot === 'string' ? body.slot : ''
+  const dateKey = typeof body?.dateKey === 'string' ? body.dateKey : ''
+  if (!QUEST_SLOTS.includes(slot) || !dateKey) {
+    return { status: 400, body: { ok: false, error: 'invalid-request', message: 'slot and dateKey are required.' } }
+  }
+  const ensured = ensureProgressionState(db, userId, clk)
+  const timeZone = getPlayerTimeZone(db, userId, ensured.state)
+  const todayKey = dateKeyInTimeZone(clk.now(), timeZone)
+  const requestHash = hashRequestPayload({ slot, dateKey })
+  const cached = checkQuestIdempotency(db, userId, key, 'quest-restart', requestHash)
+  if (cached) return cached
+
+  db.exec('begin immediate')
+  try {
+    const rec = reconcileDailyQuests(db, userId, ensured.state, clk, { inTransaction: true, timeZone })
+    const state = rec.state
+    const slotObj = state.progress?.dailyQuests?.[dateKey]?.[slot]
+    if (!slotObj) {
+      db.exec('rollback')
+      return { status: 404, body: { ok: false, error: 'quest-not-found' } }
+    }
+    const sm = transitionDailyQuest(slotObj.status, 'RESTART')
+    if (!sm.ok) {
+      db.exec('rollback')
+      return { status: 409, body: { ok: false, error: 'INVALID_TRANSITION', status: slotObj.status } }
+    }
+    const nowIso = clk.iso()
+    slotObj.status = sm.state
+    slotObj.reEntryAt = nowIso
+
+    db.prepare(`
+      update progression_state
+      set state_json=?, revision=revision+1, updated_at=?
+      where user_id=?
+    `).run(JSON.stringify(state), nowIso, userId)
+    insertQuestLedgerEvent(db, {
+      userId,
+      entryType: 'QUEST_RESTARTED',
+      questId: slotObj.questId,
+      metadata: { slot, dateKey, reEntryAt: nowIso },
+      createdAt: nowIso,
+    })
+    const row = db.prepare('select revision from progression_state where user_id=?').get(userId)
+    const okPayload = {
+      ok: true,
+      slot,
+      dateKey,
+      quest: slotObj,
+      message: QUEST_COPY.reEntry,
+      dailyQuests: state.progress.dailyQuests[todayKey] || {},
+      lapsedQuests: collectLapsedQuests(state, todayKey),
+      state: { player: state.player, progress: state.progress },
+      revision: row?.revision ?? 1,
+    }
+    db.prepare(`
+      insert into progression_idempotency(
+        user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
+      ) values(?, ?, 'quest-restart', ?, 200, ?, ?)
+    `).run(userId, key, requestHash, JSON.stringify(okPayload), nowIso)
+    db.exec('commit')
+    return { status: 200, body: okPayload }
+  } catch (err) {
+    db.exec('rollback')
+    throw err
+  }
+}
+
+export function completeDailyQuestServer({ db, userId, idempotencyKey, body, clock }) {
+  const clk = asClock(clock)
+  if (!validIdempotencyKey(idempotencyKey)) {
+    return { status: 400, body: { ok: false, error: 'invalid-idempotency-key' } }
+  }
+  const key = idempotencyKey.trim()
+  const slot = typeof body?.slot === 'string' ? body.slot : ''
+  if (!QUEST_SLOTS.includes(slot)) {
+    return { status: 400, body: { ok: false, error: 'invalid-request', message: 'slot must be morning, afternoon, or evening.' } }
+  }
+  const ensured = ensureProgressionState(db, userId, clk)
+  const timeZone = getPlayerTimeZone(db, userId, ensured.state)
+  const todayKey = dateKeyInTimeZone(clk.now(), timeZone)
+  const dateKey = typeof body?.dateKey === 'string' && body.dateKey ? body.dateKey : todayKey
+  const requestHash = hashRequestPayload({ slot, dateKey })
+  const cached = checkQuestIdempotency(db, userId, key, 'quest-complete', requestHash)
+  if (cached) return cached
+
+  db.exec('begin immediate')
+  try {
+    const rec = reconcileDailyQuests(db, userId, ensured.state, clk, { inTransaction: true, timeZone })
+    const state = rec.state
+    const slotObj = state.progress?.dailyQuests?.[dateKey]?.[slot]
+    if (!slotObj) {
+      db.exec('rollback')
+      return { status: 404, body: { ok: false, error: 'quest-not-found' } }
+    }
+    if (slot === 'morning' && (slotObj.kind === 'main' || slotObj.kind === 'boss')) {
+      db.exec('rollback')
+      return { status: 400, body: { ok: false, error: 'stage-submission-required', message: 'Main gate stages complete through stage submission.' } }
+    }
+    const sm = transitionDailyQuest(slotObj.status, 'COMPLETE')
+    if (!sm.ok) {
+      db.exec('rollback')
+      return { status: 409, body: { ok: false, error: 'INVALID_TRANSITION', status: slotObj.status } }
+    }
+
+    const startedMs = Date.parse(slotObj.startedAt)
+    const elapsedMs = Number.isFinite(startedMs) ? clk.nowMs() - startedMs : 0
+    const neededSeconds = Math.max(1, Number(slotObj.minDurationSeconds) || 60)
+    const neededMs = neededSeconds * 1000
+    if (elapsedMs < neededMs) {
+      db.exec('rollback')
+      const elapsedSeconds = Math.max(0, Math.floor(elapsedMs / 1000))
+      return {
+        status: 422,
+        body: {
+          ok: false,
+          error: 'too-short',
+          code: 'QUEST_TOO_SHORT',
+          elapsedSeconds,
+          neededSeconds,
+          remainingSeconds: Math.max(1, neededSeconds - elapsedSeconds),
+          message: QUEST_COPY.tooShort,
+        },
+      }
+    }
+
+    const nowIso = clk.iso()
+    slotObj.status = sm.state
+    slotObj.completedAt = nowIso
+    slotObj.awardedXp = 0
+
+    db.prepare(`
+      update progression_state
+      set state_json=?, revision=revision+1, updated_at=?
+      where user_id=?
+    `).run(JSON.stringify(state), nowIso, userId)
+    insertQuestLedgerEvent(db, {
+      userId,
+      entryType: 'QUEST_COMPLETED',
+      questId: slotObj.questId,
+      metadata: {
+        slot,
+        dateKey,
+        rewardPendingApproval: Boolean(slotObj.rewardPendingApproval),
+        proposedRewardXp: Number(slotObj.proposedRewardXp) || 0,
+        awardedXp: 0,
+      },
+      createdAt: nowIso,
+    })
+    const row = db.prepare('select revision from progression_state where user_id=?').get(userId)
+    const okPayload = {
+      ok: true,
+      slot,
+      dateKey,
+      quest: slotObj,
+      rewardPendingApproval: Boolean(slotObj.rewardPendingApproval),
+      proposedRewardXp: Number(slotObj.proposedRewardXp) || 0,
+      awardedXp: 0,
+      dailyQuests: state.progress.dailyQuests[todayKey] || {},
+      lapsedQuests: collectLapsedQuests(state, todayKey),
+      state: { player: state.player, progress: state.progress },
+      revision: row?.revision ?? 1,
+    }
+    db.prepare(`
+      insert into progression_idempotency(
+        user_id, idempotency_key, operation, request_hash, response_status, response_json, created_at
+      ) values(?, ?, 'quest-complete', ?, 200, ?, ?)
+    `).run(userId, key, requestHash, JSON.stringify(okPayload), nowIso)
     db.exec('commit')
     return { status: 200, body: okPayload }
   } catch (err) {

@@ -16,6 +16,9 @@ export function runMigrations(db, { clock = () => new Date(), sessionTtlSeconds 
     { version: 2, name: '002_usage_counters', run: migrate002UsageCounters },
     { version: 3, name: '003_settings', run: migrate003Settings },
     { version: 4, name: '004_progression', run: migrate004Progression },
+    { version: 5, name: '005_daily_quests', run: migrate005DailyQuests },
+    { version: 6, name: '006_admin_notify', run: migrate006AdminNotify },
+    { version: 7, name: '007_user_timezone', run: migrate007UserTimeZone },
   ]
 
   const appliedRows = db.prepare('select version from schema_migrations').all()
@@ -272,4 +275,90 @@ function migrate004Progression(db) {
       primary key(user_id, idempotency_key)
     );
   `)
+}
+
+function migrate005DailyQuests(db) {
+  db.exec(`
+    drop trigger if exists reward_ledger_no_update;
+    drop trigger if exists reward_ledger_no_delete;
+    drop index if exists reward_ledger_user_idx;
+
+    create table reward_ledger_v2(
+      id text primary key,
+      user_id integer not null references users(id),
+      submission_id text,
+      entry_type text not null check(entry_type in (
+        'LEGACY_IMPORT',
+        'STAGE_REWARD',
+        'QUEST_ACCEPTED',
+        'QUEST_LAPSED',
+        'QUEST_RESTARTED',
+        'QUEST_COMPLETED',
+        'QUEST_REWARD'
+      )),
+      gate_id text,
+      quest_id text,
+      xp integer not null default 0,
+      cp integer not null default 0,
+      ap integer not null default 0,
+      mp integer not null default 0,
+      sp integer not null default 0,
+      dp integer not null default 0,
+      kp integer not null default 0,
+      metadata_json text not null default '{}',
+      created_at text not null
+    );
+
+    insert into reward_ledger_v2(
+      id, user_id, submission_id, entry_type, gate_id, quest_id,
+      xp, cp, ap, mp, sp, dp, kp, metadata_json, created_at
+    )
+    select
+      id, user_id, submission_id, entry_type, gate_id, quest_id,
+      xp, cp, ap, mp, sp, dp, kp, metadata_json, created_at
+    from reward_ledger;
+
+    drop table reward_ledger;
+    alter table reward_ledger_v2 rename to reward_ledger;
+
+    create index if not exists reward_ledger_user_idx
+      on reward_ledger(user_id, created_at desc);
+    create trigger if not exists reward_ledger_no_update
+      before update on reward_ledger
+      begin select raise(abort, 'reward ledger is append-only'); end;
+    create trigger if not exists reward_ledger_no_delete
+      before delete on reward_ledger
+      begin select raise(abort, 'reward ledger is append-only'); end;
+  `)
+}
+
+function migrate006AdminNotify(db) {
+  db.exec(`
+    create table if not exists admin_notify_outbox(
+      id text primary key,
+      event_id text unique not null,
+      kind text not null check(kind in (
+        'account.registered',
+        'account.verified',
+        'progression.first-stage-accepted',
+        'admin.test'
+      )),
+      payload_json text not null,
+      status text not null default 'pending' check(status in ('pending','sent','failed','digested')),
+      attempts integer not null default 0,
+      next_attempt_at text,
+      last_error_code text,
+      created_at text not null,
+      sent_at text
+    );
+    create index if not exists admin_notify_outbox_status_idx
+      on admin_notify_outbox(status, next_attempt_at, created_at);
+  `)
+}
+
+function migrate007UserTimeZone(db) {
+  const cols = db.prepare('pragma table_info(user_settings)').all().map((c) => c.name)
+  if (!cols.includes('time_zone')) {
+    db.exec("alter table user_settings add column time_zone text not null default 'Asia/Kolkata'")
+  }
 }

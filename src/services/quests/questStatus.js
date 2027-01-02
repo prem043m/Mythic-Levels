@@ -3,10 +3,21 @@ import { scaleXp } from '@/services/progression/xp'
 
 export const QUEST_STATUS_META = Object.freeze({
   pending: { label: 'Ready', tone: 'neutral' },
+  suggested: { label: 'Ready', tone: 'neutral' },
   active: { label: 'Active', tone: 'accent' },
   completed: { label: 'Completed', tone: 'success' },
   overdue: { label: 'Overdue', tone: 'danger' },
+  lapsed: { label: 'Lapsed', tone: 'neutral' },
+  're-entry': { label: 'Re-entry', tone: 'accent' },
   failed: { label: 'Missed', tone: 'danger' },
+})
+
+export const QUEST_COPY = Object.freeze({
+  tooShort: 'Take a little more time with this practice. You can complete it once the minimum sitting time is reached.',
+  lapsed: 'Yesterday’s practice closed without penalty. Nothing you earned was lost — restart gently whenever you are ready.',
+  reEntry: 'A gentle restart is ready. Accept when you want to begin today’s step.',
+  overdue: 'The planned window has passed. Take the time you need — there is no penalty.',
+  rewardPendingApproval: 'Completes with no XP reward yet (side-quest rewards await owner approval).',
 })
 
 const SLOT_TYPE_META = Object.freeze({
@@ -95,6 +106,30 @@ export function resolveQuestStatus(slot, {
     }
   }
 
+  if (slot.status === 'lapsed') {
+    return {
+      status: 'lapsed',
+      remainingMs: 0,
+      totalMs: null,
+      atRisk: false,
+      overdue: false,
+      penalty: null,
+      isCanonicalCompleted: false,
+    }
+  }
+
+  if (slot.status === 're-entry') {
+    return {
+      status: 're-entry',
+      remainingMs: null,
+      totalMs: (Number(slot.durationMinutes) || Number(slot.minutes) || 0) * 60 * 1000 || null,
+      atRisk: false,
+      overdue: false,
+      penalty: null,
+      isCanonicalCompleted: false,
+    }
+  }
+
   const isCompleted = gateVerified
     ? Boolean(canonicalCompleted || slot.status === 'completed')
     : Boolean(slot.status === 'completed' || localCompleted || canonicalCompleted)
@@ -124,8 +159,9 @@ export function resolveQuestStatus(slot, {
     remainingMs = timerState.startedAt + durationMs - nowMs
   } else if (Number.isFinite(deadlineMs)) {
     remainingMs = deadlineMs - nowMs
-    if (commitment?.acceptedAt) {
-      const startMs = new Date(commitment.acceptedAt).getTime()
+    const startedSource = slot.startedAt || commitment?.acceptedAt || null
+    if (startedSource) {
+      const startMs = new Date(startedSource).getTime()
       if (Number.isFinite(startMs) && deadlineMs > startMs) {
         totalMs = deadlineMs - startMs
       }

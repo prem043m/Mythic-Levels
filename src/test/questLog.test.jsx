@@ -146,4 +146,60 @@ describe('Daily Quests UI', () => {
     expect(screen.getAllByText('For your path').length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByText(/Tailored to Shadow: Distraction · Goal: Deep Work/i).length).toBeGreaterThanOrEqual(2)
   })
+
+  it('PROOF[P-QUEST-05] Plan derives server countdown from startedAt/deadlineAt, ignores localStorage when serverProgression is on, and shows calm overdue copy', () => {
+    window.localStorage.clear()
+    const today = todayKey()
+    const now = Date.now()
+    const game = createInitialState({ name: 'Server Quest Seeker' })
+    game.progress.dailyQuests = {
+      [today]: {
+        afternoon: {
+          questId: 'side-afternoon',
+          slot: 'afternoon',
+          kind: 'secondary',
+          title: 'Afternoon Practice',
+          task: 'Hold focus.',
+          dateKey: today,
+          status: 'active',
+          durationMinutes: 10,
+          minDurationSeconds: 480,
+          startedAt: new Date(now - 120_000).toISOString(),
+          deadlineAt: new Date(now + 480_000).toISOString(),
+          rewardPendingApproval: true,
+        },
+        evening: {
+          questId: 'side-evening',
+          slot: 'evening',
+          kind: 'reflection',
+          title: 'Evening Reflection',
+          task: 'Write honestly.',
+          dateKey: today,
+          status: 'active',
+          durationMinutes: 5,
+          minDurationSeconds: 240,
+          startedAt: new Date(now - 600_000).toISOString(),
+          deadlineAt: new Date(now - 60_000).toISOString(),
+          rewardPendingApproval: true,
+        },
+      },
+    }
+
+    useGameStore.setState({
+      game,
+      auth: { token: 'tok', username: 'seeker' },
+      serverProgression: true,
+      refreshServerProgression: vi.fn().mockResolvedValue({ ok: true, serverProgression: true }),
+      lapsedQuests: [],
+    })
+
+    render(<Plan />)
+
+    expect(screen.getByText(/ACTIVE/)).toBeInTheDocument()
+    expect(screen.getByText(/OVERDUE/)).toBeInTheDocument()
+    expect(screen.getByText(/The planned window has passed\. Take the time you need — there is no penalty\./)).toBeInTheDocument()
+    expect(screen.getAllByText('No XP reward yet (awaiting approval)').length).toBeGreaterThanOrEqual(2)
+    // Negative control: localStorage timers were never consulted or written
+    expect(window.localStorage.getItem(QUEST_TIMERS_KEY)).toBeNull()
+  })
 })

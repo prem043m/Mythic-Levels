@@ -194,6 +194,7 @@ export const useGameStore = create((set, get) => {
   serverHasSave: false,
   semanticGates: [],
   ledgerHistory: [],
+  lapsedQuests: [],
   commitmentOverview: null,
   commitmentQueue: [],
   commitmentSyncStatus: 'idle',
@@ -278,6 +279,7 @@ export const useGameStore = create((set, get) => {
         serverHasSave: Boolean(res.hasSave),
         semanticGates: Array.isArray(res.semanticGates) ? res.semanticGates : [],
         ledgerHistory: Array.isArray(res.ledgerHistory) ? res.ledgerHistory : [],
+        lapsedQuests: Array.isArray(res.lapsedQuests) ? res.lapsedQuests : [],
       })
       if (enabled && res.state) {
         get().hydrateServerProgression(res.state)
@@ -338,6 +340,42 @@ export const useGameStore = create((set, get) => {
         error: 'network-error',
         rewards: { xp: 0, cp: 0, ap: 0 },
       }
+    }
+  },
+  async acceptDailyQuest(slot, dateKey, idempotencyKey = createId('quest-accept')) {
+    try {
+      const res = await api.acceptDailyQuest({ slot, ...(dateKey ? { dateKey } : {}) }, idempotencyKey)
+      if (res?.ok) {
+        if (res.state) get().hydrateServerProgression(res.state)
+        if (Array.isArray(res.lapsedQuests)) set({ lapsedQuests: res.lapsedQuests })
+      }
+      return res
+    } catch {
+      return { ok: false, error: 'network-error' }
+    }
+  },
+  async restartDailyQuest(slot, dateKey, idempotencyKey = createId('quest-restart')) {
+    try {
+      const res = await api.restartDailyQuest({ slot, dateKey }, idempotencyKey)
+      if (res?.ok) {
+        if (res.state) get().hydrateServerProgression(res.state)
+        if (Array.isArray(res.lapsedQuests)) set({ lapsedQuests: res.lapsedQuests })
+      }
+      return res
+    } catch {
+      return { ok: false, error: 'network-error' }
+    }
+  },
+  async completeDailyQuest(slot, dateKey, idempotencyKey = createId('quest-complete')) {
+    try {
+      const res = await api.completeDailyQuest({ slot, ...(dateKey ? { dateKey } : {}) }, idempotencyKey)
+      if (res?.ok) {
+        if (res.state) get().hydrateServerProgression(res.state)
+        if (Array.isArray(res.lapsedQuests)) set({ lapsedQuests: res.lapsedQuests })
+      }
+      return res
+    } catch {
+      return { ok: false, error: 'network-error' }
     }
   },
   // `input` is a guided submission ({ submission: {...} }) or, for older callers, a plain reflection string.

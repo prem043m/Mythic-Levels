@@ -614,6 +614,7 @@
       { id: 'prog-very-long', title: 'Progression: Very Long', desc: 'Long valid submission accepted cleanly' },
       { id: 'prog-replay', title: 'Progression: Idempotent Replay', desc: 'Same Idempotency-Key returns same result without double reward' },
       { id: 'prog-idempotency-conflict', title: 'Progression: Idempotency Conflict', desc: 'Same key with different body returns 409 idempotency-conflict' },
+      { id: 'signup-notify', title: 'Admin Notify: Signup & Verify', desc: 'Registers and verifies an account using a stub transport and checks admin_notify_outbox' },
       { id: 'prog-consent-off', title: 'Progression: Consent Off', desc: 'Semantic consent off skips Gemini and pays ALG-01 rewards' },
       { id: 'prog-provider-down', title: 'Progression: Provider Down', desc: 'Semantic provider error falls back to ALG-01 rewards with status code' },
       { id: 'negative-control-failure', title: 'Control: a failing step must show FAIL', desc: 'Validates that a failing scenario step correctly catches and displays FAIL', isControl: true }
@@ -974,6 +975,23 @@
       }
     }
 
+    async function sendTestAdminNotify() {
+      const out = document.getElementById('admin-notify-test-result');
+      if (out) out.textContent = 'Sending...';
+      try {
+        const res = await fetch('/__dev/api/admin-notify/test', { method: 'POST' });
+        const d = await res.json();
+        if (d.reason === 'DISABLED') {
+          if (out) out.textContent = 'Disabled (ADMIN_NOTIFY_EMAIL is not set).';
+        } else {
+          if (out) out.textContent = `Sent: ${d.sent || 0}, Failed: ${d.failed || 0}, Pending: ${d.health?.pendingCount ?? 0}`;
+        }
+        await loadHealth();
+      } catch {
+        if (out) out.textContent = 'Failed to send test notification.';
+      }
+    }
+
     async function loadHealth() {
       try {
         const res = await fetch('/__dev/api/health');
@@ -996,6 +1014,31 @@
               <span class="text-xs text-gray-500 uppercase">Email Transport</span>
               <p class="font-mono text-sm text-gray-200">${d.emailTransport || 'Console / Test'}</p>
             </div>
+          </div>
+          <div class="mt-4 p-4 rounded bg-gray-900 border border-gray-800 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-300 font-mono">Admin Signup Notifications</h3>
+              <button onclick="sendTestAdminNotify()" class="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30 font-mono text-xs">Send test notification</button>
+            </div>
+            <div class="grid grid-cols-4 gap-2 font-mono text-xs">
+              <div class="p-2 rounded bg-gray-950 border border-gray-800">
+                <span class="text-[10px] text-gray-500 uppercase block">Status</span>
+                <span class="${d.adminNotify?.enabled ? 'text-emerald-300' : 'text-amber-300'}">${d.adminNotify?.enabled ? 'ON' : 'OFF'}</span>
+              </div>
+              <div class="p-2 rounded bg-gray-950 border border-gray-800">
+                <span class="text-[10px] text-gray-500 uppercase block">Last Sent</span>
+                <span class="text-gray-200">${d.adminNotify?.lastSentAt ? d.adminNotify.lastSentAt : 'Never'}</span>
+              </div>
+              <div class="p-2 rounded bg-gray-950 border border-gray-800">
+                <span class="text-[10px] text-gray-500 uppercase block">Pending</span>
+                <span class="text-gray-200">${d.adminNotify?.pendingCount ?? 0}</span>
+              </div>
+              <div class="p-2 rounded bg-gray-950 border border-gray-800">
+                <span class="text-[10px] text-gray-500 uppercase block">Failed</span>
+                <span class="${(d.adminNotify?.failedCount || 0) > 0 ? 'text-rose-300' : 'text-gray-200'}">${d.adminNotify?.failedCount ?? 0}</span>
+              </div>
+            </div>
+            <p id="admin-notify-test-result" class="font-mono text-xs text-gray-400"></p>
           </div>
           <div class="mt-4 p-4 rounded bg-gray-900 border border-gray-800 space-y-2">
             <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-300 font-mono">Why isn't semantic running?</h3>

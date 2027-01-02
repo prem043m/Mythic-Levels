@@ -71,6 +71,9 @@ const API_INDEX = {
     { method: 'GET', path: '/api/progression/health', access: 'bearer', description: 'Get live AI evaluator and quest generator status.' },
     { method: 'GET', path: '/api/progression/today', access: 'bearer', description: 'Get server-owned daily progression summary.' },
     { method: 'POST', path: '/api/progression/stage-submissions', access: 'bearer', description: 'Submit a stage attempt to server-owned progression.' },
+    { method: 'POST', path: '/api/progression/quests/accept', access: 'bearer', description: 'Accept a server-owned daily quest slot and start its server timer.' },
+    { method: 'POST', path: '/api/progression/quests/restart', access: 'bearer', description: 'Restart a lapsed daily quest into re-entry state.' },
+    { method: 'POST', path: '/api/progression/quests/complete', access: 'bearer', description: 'Complete a server-owned daily quest slot after minimum sitting time.' },
   ],
 }
 
@@ -426,6 +429,7 @@ export function createApp({
         otpVerifierSecret,
         appUrl,
         delivery,
+        env: semanticLabEnv,
         limited,
         readJson,
         send,
@@ -454,6 +458,7 @@ export function createApp({
         db: activeDb,
         clock: commitmentClock,
         env: semanticLabEnv,
+        delivery,
         getSemanticProvider,
         approvalOverride: progressionApprovalOverride,
         readJson,

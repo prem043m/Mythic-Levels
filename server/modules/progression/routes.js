@@ -1,4 +1,11 @@
-import { getProgressionHealth, getProgressionToday, submitStageServer } from './service.js'
+import {
+  acceptDailyQuestServer,
+  completeDailyQuestServer,
+  getProgressionHealth,
+  getProgressionToday,
+  restartDailyQuestServer,
+  submitStageServer,
+} from './service.js'
 
 export async function handleProgressionRoute({
   req,
@@ -8,6 +15,7 @@ export async function handleProgressionRoute({
   db,
   clock,
   env = process.env,
+  delivery = null,
   getSemanticProvider = null,
   approvalOverride = null,
   readJson,
@@ -47,8 +55,63 @@ export async function handleProgressionRoute({
       body,
       clock,
       env,
+      delivery,
       getSemanticProvider,
       approvalOverride,
+    })
+    return send(res, result.status, result.body)
+  }
+
+  if (route === 'POST /api/progression/quests/accept') {
+    let body
+    try {
+      body = await readJson(req)
+    } catch {
+      return send(res, 400, { error: 'invalid-request' })
+    }
+    const idempotencyKey = req.headers['idempotency-key']
+    const result = acceptDailyQuestServer({
+      db,
+      userId: user.userId,
+      idempotencyKey,
+      body,
+      clock,
+    })
+    return send(res, result.status, result.body)
+  }
+
+  if (route === 'POST /api/progression/quests/restart') {
+    let body
+    try {
+      body = await readJson(req)
+    } catch {
+      return send(res, 400, { error: 'invalid-request' })
+    }
+    const idempotencyKey = req.headers['idempotency-key']
+    const result = restartDailyQuestServer({
+      db,
+      userId: user.userId,
+      idempotencyKey,
+      body,
+      clock,
+    })
+    return send(res, result.status, result.body)
+  }
+
+  if (route === 'POST /api/progression/quests/complete') {
+    let body
+    try {
+      body = await readJson(req)
+    } catch {
+      return send(res, 400, { error: 'invalid-request' })
+    }
+    const idempotencyKey = req.headers['idempotency-key']
+    const result = completeDailyQuestServer({
+      db,
+      userId: user.userId,
+      idempotencyKey,
+      body,
+      clock,
     })
     return send(res, result.status, result.body)
   }
