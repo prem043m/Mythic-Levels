@@ -55,13 +55,7 @@ export async function handleSettingsRoute({
     const semanticConsent = body?.semanticConsent !== undefined ? (body.semanticConsent ? 1 : 0) : (existing?.semantic_consent || 0)
     let timeZone = existing?.time_zone || DEFAULT_TIME_ZONE
     if (body?.timeZone !== undefined) {
-      const parsedTz = canonicalTimeZone(body.timeZone)
-      if (!parsedTz) {
-        return send(res, 400, {
-          error: { code: 'INVALID_TIMEZONE', message: 'Invalid IANA timeZone.', requestId: res._requestId },
-        })
-      }
-      timeZone = parsedTz
+      timeZone = canonicalTimeZone(body.timeZone) || DEFAULT_TIME_ZONE
     }
     const nowIso = clk.iso()
 

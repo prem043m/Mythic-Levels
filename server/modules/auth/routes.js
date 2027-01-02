@@ -22,6 +22,7 @@ import {
 import { EmailDeliveryError } from '../../emailService.js'
 import * as tpl from '../../emailTemplates.js'
 import { notifyAdminEvent } from '../adminNotify/service.js'
+import { asClock } from '../../platform/clock.js'
 
 const STATUS = { 'invalid-credentials': 401, 'username-taken': 409, 'email-taken': 409 }
 
@@ -104,9 +105,10 @@ export async function handleAuthRoute({
         }
         if (!user) return send(res, 409, { error: 'username-taken' })
       }
+      const clk = asClock(clock)
       const wasVerified = Boolean(user.verifiedAt)
-      if (!wasVerified) markVerified(db, user.userId, clock)
-      const verifiedUser = { ...user, verifiedAt: user.verifiedAt || clock.iso() }
+      if (!wasVerified) markVerified(db, user.userId, clk)
+      const verifiedUser = { ...user, verifiedAt: user.verifiedAt || clk.iso() }
       if (createdNew) {
         await notifyAdminEvent({
           db,

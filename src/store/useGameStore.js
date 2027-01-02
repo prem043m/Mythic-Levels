@@ -675,6 +675,27 @@ export const useGameStore = create((set, get) => {
       saveSyncPending: false,
     })
 
+    const tzSyncKey = nextAccount ? `mythic-levels:tz-synced:${nextAccount}` : null
+    let alreadySyncedTz = false
+    try {
+      alreadySyncedTz = Boolean(tzSyncKey && window.localStorage.getItem(tzSyncKey))
+    } catch {
+      alreadySyncedTz = false
+    }
+    if (!alreadySyncedTz && typeof api.updateSettings === 'function') {
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+        if (tz) {
+          const tzRes = await api.updateSettings({ timeZone: tz })
+          if (tzRes?.ok && tzSyncKey) {
+            try { window.localStorage.setItem(tzSyncKey, tz) } catch { /* ignore */ }
+          }
+        }
+      } catch {
+        // Best-effort timezone sync on first sign-in
+      }
+    }
+
     const prog = await get().refreshServerProgression()
     const serverHasSave = Boolean(prog?.hasSave || r.user?.hasSave || r.hasSave)
     const localGame = get().game

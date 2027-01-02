@@ -328,3 +328,31 @@ export function getAdminNotifyHealth({ db, env = process.env }) {
     lastSentAt,
   }
 }
+
+export function startAdminNotifyOutboxTimer({
+  db,
+  delivery,
+  clock,
+  env = process.env,
+  intervalMs = 60_000,
+} = {}) {
+  const cfg = getAdminNotifyConfig(env)
+  if (!cfg.enabled || !delivery || typeof delivery.send !== 'function') {
+    return () => {}
+  }
+  let inFlight = false
+  const tick = async () => {
+    if (inFlight) return
+    inFlight = true
+    try {
+      await flushAdminNotifyOutbox({ db, delivery, clock, env })
+    } catch {
+      // Best-effort background retry
+    } finally {
+      inFlight = false
+    }
+  }
+  const timer = setInterval(tick, intervalMs)
+  if (typeof timer.unref === 'function') timer.unref()
+  return () => clearInterval(timer)
+}

@@ -880,3 +880,41 @@ test('PROOF[P-QUEST-06] dateKey and lazy lapse use player stored timezone (defau
     await srv.close()
   }
 })
+
+test('PROOF[P-QUEST-07] PUT /api/settings validates IANA timeZone and falls back to Asia/Kolkata on invalid zone', async () => {
+  const srv = await startTestServer({
+    semanticLabEnv: { SERVER_PROGRESSION: '1' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'tz_fallback', 'StrongPassword123!', 'tzf@dev.local')
+    markVerified(srv.db, reg.userId)
+    const token = issueToken(srv.db, reg.userId, 86400)
+
+    // Invalid zone falls back to Asia/Kolkata
+    const invalidRes = await fetch(`${srv.base}/api/settings`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ timeZone: 'Mars/Olympus' }),
+    })
+    assert.equal(invalidRes.status, 200)
+    const invalidBody = await invalidRes.json()
+    assert.equal(invalidBody.timeZone, 'Asia/Kolkata')
+
+    // Valid IANA zone is accepted and persisted
+    const validRes = await fetch(`${srv.base}/api/settings`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ timeZone: 'Europe/London' }),
+    })
+    assert.equal(validRes.status, 200)
+    const validBody = await validRes.json()
+    assert.equal(validBody.timeZone, 'Europe/London')
+
+    const getRes = await fetch(`${srv.base}/api/settings`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    assert.equal((await getRes.json()).timeZone, 'Europe/London')
+  } finally {
+    await srv.close()
+  }
+})

@@ -364,3 +364,106 @@ test('PROOF[P-NOTIFY-07] duplicate event_id sends once and devconsole signup-not
   const scenario = await runScenario('signup-notify')
   assert.equal(scenario.status, 'PASS')
 })
+
+test('PROOF[P-NOTIFY-08] failed send is retried via 60s on-request check with no new event', async () => {
+  let nowMs = Date.parse('2026-12-25T10:00:00.000Z')
+  let failSend = true
+  const outbox = []
+  const flakyProvider = {
+    async send(msg) {
+      if (failSend && msg?.to === 'ops-admin@dev.local') {
+        const err = new Error('temporary smtp down')
+        err.code = 'SMTP_TEMP'
+        throw err
+      }
+      outbox.push(msg)
+      return { ok: true, id: `msg-${outbox.length}` }
+    },
+  }
+  const clock = () => new Date(nowMs)
+  const srv = await startTestServer({
+    clock,
+    emailProvider: flakyProvider,
+    env: { ADMIN_NOTIFY_EMAIL: 'ops-admin@dev.local' },
+  })
+  try {
+    const regRes = await fetch(`${srv.base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'retry_only', password: 'StrongPassword123!', email: 'retry@dev.local' }),
+    })
+    assert.equal(regRes.status, 200)
+    assert.equal(outbox.filter((m) => m.to === 'ops-admin@dev.local').length, 0)
+
+    const beforeRow = srv.db.prepare("select status, attempts from admin_notify_outbox where kind='account.registered'").get()
+    assert.equal(beforeRow.status, 'pending')
+    assert.equal(beforeRow.attempts, 1)
+
+    // Provider recovers; advance clock past 60s and send an unrelated GET /api/health (NO new event)
+    failSend = false
+    nowMs += 65_000
+    const healthRes = await fetch(`${srv.base}/api/health`)
+    assert.equal(healthRes.status, 200)
+
+    const adminMsgs = outbox.filter((m) => m.to === 'ops-admin@dev.local' && m.subject.includes('account.registered'))
+    assert.equal(adminMsgs.length, 1)
+    const afterRow = srv.db.prepare("select status, attempts from admin_notify_outbox where kind='account.registered'").get()
+    assert.equal(afterRow.status, 'sent')
+    assert.equal(afterRow.attempts, 2)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-NOTIFY-09] new Google account creates account.registered and account.verified (and repeat sign-in does not)', async () => {
+  const originalFetch = globalThis.fetch
+  const prevGoogleClientId = process.env.GOOGLE_CLIENT_ID
+  process.env.GOOGLE_CLIENT_ID = 'test-google-client-id'
+  const srv = await startTestServer({
+    env: {
+      ADMIN_NOTIFY_EMAIL: 'ops-admin@dev.local',
+      GOOGLE_CLIENT_ID: 'test-google-client-id',
+    },
+  })
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).startsWith('https://oauth2.googleapis.com/tokeninfo')) {
+      return new Response(
+        JSON.stringify({
+          aud: 'test-google-client-id',
+          email: 'google_seeker@dev.local',
+          email_verified: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return originalFetch(url, opts)
+  }
+  try {
+    const first = await originalFetch(`${srv.base}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ idToken: 'valid-google-id-token' }),
+    })
+    assert.equal(first.status, 200)
+
+    const adminMsgs = srv.provider.outbox.filter((m) => m.to === 'ops-admin@dev.local')
+    assert.equal(adminMsgs.filter((m) => m.subject.includes('account.registered')).length, 1)
+    assert.equal(adminMsgs.filter((m) => m.subject.includes('account.verified')).length, 1)
+
+    // Repeat Google sign-in for existing verified account does NOT emit new events
+    const second = await originalFetch(`${srv.base}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ idToken: 'valid-google-id-token' }),
+    })
+    assert.equal(second.status, 200)
+    const adminMsgsAfter = srv.provider.outbox.filter((m) => m.to === 'ops-admin@dev.local')
+    assert.equal(adminMsgsAfter.filter((m) => m.subject.includes('account.registered')).length, 1)
+    assert.equal(adminMsgsAfter.filter((m) => m.subject.includes('account.verified')).length, 1)
+  } finally {
+    if (prevGoogleClientId === undefined) delete process.env.GOOGLE_CLIENT_ID
+    else process.env.GOOGLE_CLIENT_ID = prevGoogleClientId
+    globalThis.fetch = originalFetch
+    await srv.close()
+  }
+})

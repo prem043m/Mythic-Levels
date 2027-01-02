@@ -18,6 +18,7 @@ import { handleDevConsoleRoute, isDevConsoleEnabled } from './devconsole/routes.
 import { getDevDb } from './devconsole/devDb.js'
 import { send } from './http/envelope.js'
 import { asClock, systemClock } from './platform/clock.js'
+import { flushAdminNotifyOutbox, getAdminNotifyConfig, startAdminNotifyOutboxTimer } from './modules/adminNotify/service.js'
 import { createGeminiSemanticProvider } from './geminiSemanticProvider.js'
 import { performance } from 'node:perf_hooks'
 
@@ -338,6 +339,10 @@ export function createApp({
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean)
 
+  const normalizedOutboxClock = asClock(commitmentClock)
+  let lastOutboxCheckMs = normalizedOutboxClock.nowMs()
+  let outboxFlushInFlight = false
+
   return async (req, res) => {
     res._requestId = crypto.randomUUID()
     const reqOrigin = typeof req.headers?.origin === 'string' ? req.headers.origin.trim().replace(/\/+$/, '') : ''
@@ -381,6 +386,25 @@ export function createApp({
           }
         } catch {
           // ignore devDb lookup errors
+        }
+      }
+
+      const adminCfg = getAdminNotifyConfig(semanticLabEnv)
+      const nowMs = normalizedOutboxClock.nowMs()
+      if (adminCfg.enabled && !outboxFlushInFlight && nowMs - lastOutboxCheckMs >= 60_000) {
+        lastOutboxCheckMs = nowMs
+        outboxFlushInFlight = true
+        try {
+          await flushAdminNotifyOutbox({
+            db: activeDb,
+            delivery,
+            clock: normalizedOutboxClock,
+            env: semanticLabEnv,
+          })
+        } catch {
+          // Best-effort outbox retry
+        } finally {
+          outboxFlushInFlight = false
         }
       }
 
@@ -516,5 +540,9 @@ if (isMain) {
   if (process.env.NODE_ENV === 'production') assertEmailConfig()
   const port = Number(process.env.PORT) || 8787
   const staticDir = path.resolve('dist')
-  http.createServer(createApp({ staticDir })).listen(port, () => console.log(`Mythic Levels API on http://localhost:${port}`))
+  const sharedDb = openDb(undefined, resolveSessionTtlSeconds(), systemClock)
+  const sharedDelivery = createEmailProvider()
+  const app = createApp({ db: sharedDb, emailProvider: sharedDelivery, staticDir })
+  startAdminNotifyOutboxTimer({ db: sharedDb, delivery: sharedDelivery, clock: systemClock })
+  http.createServer(app).listen(port, () => console.log(`Mythic Levels API on http://localhost:${port}`))
 }
