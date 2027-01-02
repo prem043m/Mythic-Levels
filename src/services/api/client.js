@@ -148,6 +148,24 @@ export const api = {
   putSave: (state, baseRevision, force = false) => request('PUT', '/save', { state, baseRevision, force, deviceId: getDeviceId() }),
   getProgressionHealth: ({ ping = false } = {}) => request('GET', ping ? '/progression/health?ping=1' : '/progression/health'),
   getProgressionToday: () => request('GET', '/progression/today'),
+  acceptDailyQuest: (payload, idempotencyKey) => {
+    validateIdempotencyKey(idempotencyKey)
+    return request('POST', '/progression/quests/accept', payload, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+  },
+  restartDailyQuest: (payload, idempotencyKey) => {
+    validateIdempotencyKey(idempotencyKey)
+    return request('POST', '/progression/quests/restart', payload, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+  },
+  completeDailyQuest: (payload, idempotencyKey) => {
+    validateIdempotencyKey(idempotencyKey)
+    return request('POST', '/progression/quests/complete', payload, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+  },
   submitStageSubmission: (payload, idempotencyKey) => request('POST', '/progression/stage-submissions', payload, {
     headers: { 'Idempotency-Key': idempotencyKey },
   }),

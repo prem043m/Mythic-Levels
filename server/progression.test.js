@@ -314,7 +314,7 @@ test('PROOF[P-PROG-11] PUT /api/save keeps client-owned dailyPlans and reflectio
 
   const approvals = JSON.parse(fs.readFileSync(approvalsPath, 'utf8'))
   const promptText = fs.readFileSync(promptPath, 'utf8')
-  for (const code of ['D-14', 'D-17', 'D-18', 'D-19']) {
+  for (const code of ['D-14', 'D-16', 'D-17', 'D-18', 'D-19']) {
     const lineMatch = promptText.split(/\r?\n/).find((line) => line.startsWith(code))
     assert.ok(lineMatch, `AGENT_MASTER_PROMPT section 3 must contain ${code}`)
     const docApproved = /\bAPPROVED\b/.test(lineMatch) && !/\bNOT APPROVED\b/.test(lineMatch)
@@ -536,5 +536,385 @@ test('PROOF[P-PROG-12] Judge v2 (alg13-judge-v1) is the only judge on stage-subm
     } finally {
       await srvClosed.close()
     }
+  }
+})
+
+test('PROOF[P-QUEST-01] daily quest timer survives reload and another device, with 409 negative control on duplicate accept', async () => {
+  const { createMutableClock } = await import('./platform/clock.js')
+  const clock = createMutableClock()
+  clock.setTargetIso('2026-12-25T10:00:00.000Z')
+
+  const srv = await startTestServer({
+    clock,
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'quest_reload_user', 'StrongPassword123!', 'quest1@dev.local')
+    markVerified(srv.db, reg.userId)
+    const device1Token = issueToken(srv.db, reg.userId, 86400)
+    const device2Token = issueToken(srv.db, reg.userId, 86400)
+
+    const today1 = await fetch(`${srv.base}/api/progression/today`, {
+      headers: { authorization: `Bearer ${device1Token}` },
+    })
+    assert.equal(today1.status, 200)
+    const today1Body = await today1.json()
+    assert.equal(today1Body.dailyQuests.afternoon.status, 'suggested')
+
+    const acceptRes = await fetch(`${srv.base}/api/progression/quests/accept`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${device1Token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-accept-1',
+      },
+      body: JSON.stringify({ slot: 'afternoon' }),
+    })
+    assert.equal(acceptRes.status, 200)
+    const acceptBody = await acceptRes.json()
+    assert.equal(acceptBody.quest.status, 'active')
+    assert.ok(acceptBody.quest.startedAt.startsWith('2026-12-25T10:00:'))
+    assert.ok(acceptBody.quest.deadlineAt)
+
+    // Another device / reload fetches GET /api/progression/today
+    clock.addMs(120_000)
+    const device2Today = await fetch(`${srv.base}/api/progression/today`, {
+      headers: { authorization: `Bearer ${device2Token}` },
+    })
+    assert.equal(device2Today.status, 200)
+    const device2Body = await device2Today.json()
+    assert.equal(device2Body.dailyQuests.afternoon.status, 'active')
+    assert.equal(device2Body.dailyQuests.afternoon.startedAt, acceptBody.quest.startedAt)
+    assert.equal(device2Body.dailyQuests.afternoon.deadlineAt, acceptBody.quest.deadlineAt)
+
+    // Negative control: accepting an already-active quest with a new key returns 409
+    const dupAccept = await fetch(`${srv.base}/api/progression/quests/accept`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${device2Token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-accept-2',
+      },
+      body: JSON.stringify({ slot: 'afternoon' }),
+    })
+    assert.equal(dupAccept.status, 409)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-QUEST-02] too-short quest completion returns 422 with no state change, then succeeds after minimum server wall-clock time', async () => {
+  const { createMutableClock } = await import('./platform/clock.js')
+  const clock = createMutableClock()
+  clock.setTargetIso('2026-12-25T10:00:00.000Z')
+
+  const srv = await startTestServer({
+    clock,
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'quest_min_user', 'StrongPassword123!', 'quest2@dev.local')
+    markVerified(srv.db, reg.userId)
+    const token = issueToken(srv.db, reg.userId, 86400)
+
+    const acceptRes = await fetch(`${srv.base}/api/progression/quests/accept`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-min-accept',
+      },
+      body: JSON.stringify({ slot: 'afternoon' }),
+    })
+    assert.equal(acceptRes.status, 200)
+    const acceptBody = await acceptRes.json()
+    const minSeconds = acceptBody.quest.minDurationSeconds
+    assert.ok(minSeconds >= 60)
+
+    // Negative control: 10 seconds elapsed is too short -> 422 and state unchanged
+    clock.addMs(10_000)
+    const tooShortRes = await fetch(`${srv.base}/api/progression/quests/complete`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-min-short',
+      },
+      body: JSON.stringify({ slot: 'afternoon' }),
+    })
+    assert.equal(tooShortRes.status, 422)
+    const tooShortBody = await tooShortRes.json()
+    assert.equal(tooShortBody.error, 'too-short')
+    assert.equal(tooShortBody.elapsedSeconds, 10)
+    assert.equal(tooShortBody.neededSeconds, minSeconds)
+
+    const afterShortToday = await (await fetch(`${srv.base}/api/progression/today`, {
+      headers: { authorization: `Bearer ${token}` },
+    })).json()
+    assert.equal(afterShortToday.dailyQuests.afternoon.status, 'active')
+    assert.equal(afterShortToday.player.xp, 0)
+
+    // Advance past minimum time -> 200 completed with 0 XP until owner approves side-quest rewards
+    clock.addMs(minSeconds * 1000)
+    const okRes = await fetch(`${srv.base}/api/progression/quests/complete`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-min-ok',
+      },
+      body: JSON.stringify({ slot: 'afternoon' }),
+    })
+    assert.equal(okRes.status, 200)
+    const okBody = await okRes.json()
+    assert.equal(okBody.quest.status, 'completed')
+    assert.equal(okBody.rewardPendingApproval, true)
+    assert.equal(okBody.awardedXp, 0)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-QUEST-03] lazy lapse on read with injected dev clock transitions yesterday quests to lapsed with zero XP loss and allows gentle restart', async () => {
+  const { createMutableClock } = await import('./platform/clock.js')
+  const clock = createMutableClock()
+  clock.setTargetIso('2026-12-25T10:00:00.000Z')
+
+  const srv = await startTestServer({
+    clock,
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'quest_lapse_user', 'StrongPassword123!', 'quest3@dev.local')
+    markVerified(srv.db, reg.userId)
+    const token = issueToken(srv.db, reg.userId, 86400)
+
+    await fetch(`${srv.base}/api/progression/quests/accept`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-lapse-accept',
+      },
+      body: JSON.stringify({ slot: 'afternoon' }),
+    })
+
+    // Roll clock to next day
+    clock.setTargetIso('2026-12-26T00:05:00.000Z')
+    const nextDayRes = await fetch(`${srv.base}/api/progression/today`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    assert.equal(nextDayRes.status, 200)
+    const nextDayBody = await nextDayRes.json()
+    const lapsedAfternoon = nextDayBody.lapsedQuests.find((q) => q.dateKey === '2026-12-25' && q.slot === 'afternoon')
+    assert.ok(lapsedAfternoon, 'Yesterday active quest must lazily lapse on read')
+    assert.equal(lapsedAfternoon.status, 'lapsed')
+    assert.equal(nextDayBody.player.xp, 0)
+
+    // Negative control: completing a lapsed quest returns 409
+    const completeLapsed = await fetch(`${srv.base}/api/progression/quests/complete`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-lapse-complete-bad',
+      },
+      body: JSON.stringify({ slot: 'afternoon', dateKey: '2026-12-25' }),
+    })
+    assert.equal(completeLapsed.status, 409)
+
+    // Gentle restart -> re-entry -> accept -> active
+    const restartRes = await fetch(`${srv.base}/api/progression/quests/restart`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-lapse-restart',
+      },
+      body: JSON.stringify({ slot: 'afternoon', dateKey: '2026-12-25' }),
+    })
+    assert.equal(restartRes.status, 200)
+    const restartBody = await restartRes.json()
+    assert.equal(restartBody.quest.status, 're-entry')
+
+    const reAcceptRes = await fetch(`${srv.base}/api/progression/quests/accept`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-lapse-reaccept',
+      },
+      body: JSON.stringify({ slot: 'afternoon', dateKey: '2026-12-25' }),
+    })
+    assert.equal(reAcceptRes.status, 200)
+    const reAcceptBody = await reAcceptRes.json()
+    assert.equal(reAcceptBody.quest.status, 'active')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-QUEST-04] completing a quest twice returns 409 and no XP is ever subtracted in reward_ledger', async () => {
+  const { createMutableClock } = await import('./platform/clock.js')
+  const clock = createMutableClock()
+  clock.setTargetIso('2026-12-25T10:00:00.000Z')
+
+  const srv = await startTestServer({
+    clock,
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'quest_twice_user', 'StrongPassword123!', 'quest4@dev.local')
+    markVerified(srv.db, reg.userId)
+    const token = issueToken(srv.db, reg.userId, 86400)
+
+    const acceptBody = await (await fetch(`${srv.base}/api/progression/quests/accept`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-twice-accept',
+      },
+      body: JSON.stringify({ slot: 'evening' }),
+    })).json()
+    clock.addMs(acceptBody.quest.minDurationSeconds * 1000)
+
+    const firstComplete = await fetch(`${srv.base}/api/progression/quests/complete`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-twice-complete-1',
+      },
+      body: JSON.stringify({ slot: 'evening' }),
+    })
+    assert.equal(firstComplete.status, 200)
+
+    // Same idempotency key replays 200
+    const replayComplete = await fetch(`${srv.base}/api/progression/quests/complete`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-twice-complete-1',
+      },
+      body: JSON.stringify({ slot: 'evening' }),
+    })
+    assert.equal(replayComplete.status, 200)
+    assert.equal((await replayComplete.json()).idempotentReplay, true)
+
+    // Negative control: new idempotency key on already-completed quest returns 409
+    const secondComplete = await fetch(`${srv.base}/api/progression/quests/complete`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'q-twice-complete-2',
+      },
+      body: JSON.stringify({ slot: 'evening' }),
+    })
+    assert.equal(secondComplete.status, 409)
+    const secondBody = await secondComplete.json()
+    assert.equal(secondBody.error, 'INVALID_TRANSITION')
+
+    const ledgerRows = srv.db.prepare('select xp, entry_type from reward_ledger where user_id=?').all(reg.userId)
+    assert.ok(ledgerRows.some((r) => r.entry_type === 'QUEST_ACCEPTED'))
+    assert.ok(ledgerRows.some((r) => r.entry_type === 'QUEST_COMPLETED'))
+    assert.ok(ledgerRows.every((r) => Number(r.xp) >= 0), 'No XP may ever be negative in reward_ledger')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-QUEST-06] dateKey and lazy lapse use player stored timezone (default Asia/Kolkata) at 23:59 and 00:01 local', async () => {
+  let now = new Date('2026-12-25T18:29:00.000Z') // 2026-12-25 23:59:00 IST (UTC+05:30)
+  const clock = () => now
+
+  const srv = await startTestServer({
+    clock,
+    semanticLabEnv: { SERVER_PROGRESSION: '1', SEMANTIC_REWARDS: '0' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'ist_user', 'StrongPassword123!', 'ist@dev.local')
+    markVerified(srv.db, reg.userId)
+    const token = issueToken(srv.db, reg.userId, 86400)
+
+    // At 23:59 IST on 2026-12-25, dateKey is 2026-12-25 and quest is active (not lapsed)
+    const acceptRes = await fetch(`${srv.base}/api/progression/quests/accept`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'ist-accept-1',
+      },
+      body: JSON.stringify({ slot: 'afternoon' }),
+    })
+    assert.equal(acceptRes.status, 200)
+    const acceptBody = await acceptRes.json()
+    assert.equal(acceptBody.dateKey, '2026-12-25')
+    assert.equal(acceptBody.quest.status, 'active')
+
+    // At 00:01 IST on 2026-12-26 (still 2026-12-25 18:31Z in UTC!), dateKey rolls to 2026-12-26 and lapses 2026-12-25
+    now = new Date('2026-12-25T18:31:00.000Z')
+    const afterMidnight = await (await fetch(`${srv.base}/api/progression/today`, {
+      headers: { authorization: `Bearer ${token}` },
+    })).json()
+    assert.equal(afterMidnight.timeZone, 'Asia/Kolkata')
+    assert.equal(afterMidnight.dateKey, '2026-12-26')
+    const lapsed = afterMidnight.lapsedQuests.find((q) => q.dateKey === '2026-12-25' && q.slot === 'afternoon')
+    assert.ok(lapsed && lapsed.status === 'lapsed', '2026-12-25 quest must lapse at 00:01 IST')
+
+    // Negative control: player with stored America/New_York (UTC-5) at 2026-12-25T18:31Z is still on 2026-12-25 (13:31 EST)
+    const putTz = await fetch(`${srv.base}/api/settings`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ timeZone: 'America/New_York' }),
+    })
+    assert.equal(putTz.status, 200)
+    const nyToday = await (await fetch(`${srv.base}/api/progression/today`, {
+      headers: { authorization: `Bearer ${token}` },
+    })).json()
+    assert.equal(nyToday.timeZone, 'America/New_York')
+    assert.equal(nyToday.dateKey, '2026-12-25')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('PROOF[P-QUEST-07] PUT /api/settings validates IANA timeZone and falls back to Asia/Kolkata on invalid zone', async () => {
+  const srv = await startTestServer({
+    semanticLabEnv: { SERVER_PROGRESSION: '1' },
+  })
+  try {
+    const reg = registerUser(srv.db, 'tz_fallback', 'StrongPassword123!', 'tzf@dev.local')
+    markVerified(srv.db, reg.userId)
+    const token = issueToken(srv.db, reg.userId, 86400)
+
+    // Invalid zone falls back to Asia/Kolkata
+    const invalidRes = await fetch(`${srv.base}/api/settings`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ timeZone: 'Mars/Olympus' }),
+    })
+    assert.equal(invalidRes.status, 200)
+    const invalidBody = await invalidRes.json()
+    assert.equal(invalidBody.timeZone, 'Asia/Kolkata')
+
+    // Valid IANA zone is accepted and persisted
+    const validRes = await fetch(`${srv.base}/api/settings`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ timeZone: 'Europe/London' }),
+    })
+    assert.equal(validRes.status, 200)
+    const validBody = await validRes.json()
+    assert.equal(validBody.timeZone, 'Europe/London')
+
+    const getRes = await fetch(`${srv.base}/api/settings`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    assert.equal((await getRes.json()).timeZone, 'Europe/London')
+  } finally {
+    await srv.close()
   }
 })

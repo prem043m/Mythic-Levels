@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useGameStore } from '@/store/useGameStore'
 import { generateDailyPlan } from '@/services/quests/dailyPlan'
 import {
+  QUEST_COPY,
   QUEST_STATUS_META,
   clearQuestTimers,
   formatCountdown,
@@ -400,6 +401,7 @@ function QuestCard({
   onCompleteQuest,
   onRetryQuest,
   reduceMotion,
+  serverProgression = false,
 }) {
   const strictGate = game?.settings?.strictGateVerification ?? true
   const gateVerified = strictGate && isGateVerifiedQuest(item, slot)
@@ -473,9 +475,11 @@ function QuestCard({
                 {resolved.status === 'completed' && <><span aria-hidden="true">✓</span> COMPLETED</>}
                 {resolved.status === 'active' && !resolved.atRisk && <><span aria-hidden="true">◉</span> ACTIVE</>}
                 {resolved.status === 'active' && resolved.atRisk && <><span aria-hidden="true">⚠</span> {countdownText || 'CLOSING SOON'}</>}
-                {resolved.status === 'overdue' && <><span aria-hidden="true">⚠</span> OVERDUE</>}
+                {resolved.status === 'overdue' && <><span aria-hidden="true">◉</span> OVERDUE</>}
+                {resolved.status === 'lapsed' && <><span aria-hidden="true">○</span> LAPSED</>}
+                {resolved.status === 're-entry' && <><span aria-hidden="true">↺</span> RE-ENTRY</>}
                 {resolved.status === 'failed' && <><span aria-hidden="true">✕</span> MISSED</>}
-                {resolved.status === 'pending' && QUEST_STATUS_META.pending.label}
+                {(resolved.status === 'pending' || resolved.status === 'suggested') && QUEST_STATUS_META.pending.label}
               </span>
             </div>
             <h3 className="mt-1.5 font-display text-base sm:text-lg text-ink leading-snug">
@@ -508,7 +512,11 @@ function QuestCard({
         )}
 
         <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-xs">
-          {rewards.xp > 0 && (
+          {serverProgression && item?.rewardPendingApproval ? (
+            <span className="rounded-md border border-white/15 bg-white/[0.04] px-2.5 py-0.5 text-muted">
+              No XP reward yet (awaiting approval)
+            </span>
+          ) : rewards.xp > 0 && (
             <span className="rounded-md border border-amber-300/30 bg-amber-300/10 px-2.5 py-0.5 text-amber-200">
               +{rewards.xp} XP
             </span>
@@ -544,8 +552,15 @@ function QuestCard({
           </div>
         )}
 
-        {/* Penalty / Missed callout */}
-        {(game?.settings?.penaltySystem ?? true) && resolved.penalty && (
+        {/* Calm Overdue Banner (no reduction / no penalty) */}
+        {resolved.status === 'overdue' && (
+          <div role="status" className="rounded-lg border border-amber-300/25 bg-amber-300/[0.06] px-3 py-2 text-xs text-ink/85">
+            {QUEST_COPY.overdue}
+          </div>
+        )}
+
+        {/* Penalty / Missed callout (legacy local only) */}
+        {!serverProgression && (game?.settings?.penaltySystem ?? true) && resolved.penalty && (
           <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ember/40 bg-ember/10 px-3 py-2 text-xs">
             <div className="space-y-0.5">
               <p className="font-mono tabular-nums font-semibold text-ember">
@@ -575,7 +590,7 @@ function QuestCard({
                     Open Stage →
                   </a>
                 )}
-                {resolved.status === 'pending' && (
+                {(resolved.status === 'pending' || resolved.status === 'suggested' || resolved.status === 're-entry') && (
                   <Btn type="button" variant="ghost" onClick={onStartQuest}>
                     Start Quest
                   </Btn>
@@ -593,14 +608,16 @@ function QuestCard({
               </>
             ) : (
               <>
-                {resolved.status === 'pending' && (
+                {(resolved.status === 'pending' || resolved.status === 'suggested' || resolved.status === 're-entry') && (
                   <>
                     <Btn type="button" onClick={onStartQuest}>
                       Start Quest
                     </Btn>
-                    <Btn type="button" variant="ghost" onClick={onCompleteQuest}>
-                      Complete Quest
-                    </Btn>
+                    {!serverProgression && (
+                      <Btn type="button" variant="ghost" onClick={onCompleteQuest}>
+                        Complete Quest
+                      </Btn>
+                    )}
                   </>
                 )}
                 {resolved.status === 'active' && (
@@ -613,9 +630,11 @@ function QuestCard({
                     <Btn type="button" onClick={onCompleteQuest}>
                       Complete Now
                     </Btn>
-                    <Btn type="button" variant="ghost" onClick={onStartQuest}>
-                      Resume
-                    </Btn>
+                    {!serverProgression && (
+                      <Btn type="button" variant="ghost" onClick={onStartQuest}>
+                        Resume
+                      </Btn>
+                    )}
                   </>
                 )}
               </>
@@ -663,25 +682,38 @@ function PlanEditor({
   todayOverview = null,
 }) {
   const reduceMotion = useReducedMotion()
-  const { commitmentOverview, commitmentAccount, auth } = useGameStore()
+  const {
+    commitmentOverview,
+    commitmentAccount,
+    auth,
+    serverProgression,
+    acceptDailyQuest,
+    completeDailyQuest,
+  } = useGameStore()
   const activeDateKey = plan?.dateKey || todayKey()
   const [p, setP] = useState(plan)
   const [dirty, setDirty] = useState(false)
   const [editingSlots, setEditingSlots] = useState({})
-  const [timers, setTimers] = useState(() => (isToday ? loadQuestTimers(activeDateKey) : {}))
+  const [timers, setTimers] = useState(() => (isToday && !serverProgression ? loadQuestTimers(activeDateKey) : {}))
   const [completionToast, setCompletionToast] = useState(null)
+  const [questNotice, setQuestNotice] = useState(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const bellRungRef = useRef(new Set())
+
+  useEffect(() => {
+    if (!dirty) setP(plan)
+  }, [plan, dirty])
 
   const account = typeof auth?.username === 'string' ? auth.username.trim().toLowerCase() : null
   const activeCommitment = account && commitmentAccount === account ? commitmentOverview?.active : null
 
-  const hasActiveTimers = Object.values(timers).some((t) => typeof t?.startedAt === 'number')
+  const hasServerActiveTimers = serverProgression && SLOTS.some(([slot]) => p?.[slot]?.status === 'active' && p?.[slot]?.startedAt)
+  const hasActiveTimers = Object.values(timers).some((t) => typeof t?.startedAt === 'number') || hasServerActiveTimers
   useEffect(() => {
     if (!isToday && !hasActiveTimers) return undefined
     const interval = setInterval(() => {
       const currentDay = todayKey()
-      if (isToday && currentDay !== activeDateKey) {
+      if (isToday && !serverProgression && currentDay !== activeDateKey) {
         setTimers({})
         clearQuestTimers()
         return
@@ -689,18 +721,29 @@ function PlanEditor({
       const now = Date.now()
       setNowMs(now)
       if (isToday && (game?.settings?.timerBell ?? true)) {
-        for (const [slotKey, t] of Object.entries(timers)) {
-          if (typeof t?.startedAt !== 'number' || bellRungRef.current.has(slotKey)) continue
-          const remainingSec = (Number(t.durationMinutes) || 15) * 60 - Math.floor((now - t.startedAt) / 1000)
-          if (remainingSec <= 0) {
-            bellRungRef.current.add(slotKey)
-            playTimerBell()
+        if (serverProgression) {
+          for (const [slotKey] of SLOTS) {
+            const item = p?.[slotKey]
+            if (item?.status !== 'active' || !item?.deadlineAt || bellRungRef.current.has(slotKey)) continue
+            if (Date.parse(item.deadlineAt) <= now) {
+              bellRungRef.current.add(slotKey)
+              playTimerBell()
+            }
+          }
+        } else {
+          for (const [slotKey, t] of Object.entries(timers)) {
+            if (typeof t?.startedAt !== 'number' || bellRungRef.current.has(slotKey)) continue
+            const remainingSec = (Number(t.durationMinutes) || 15) * 60 - Math.floor((now - t.startedAt) / 1000)
+            if (remainingSec <= 0) {
+              bellRungRef.current.add(slotKey)
+              playTimerBell()
+            }
           }
         }
       }
     }, 1000)
     return () => clearInterval(interval)
-  }, [isToday, hasActiveTimers, activeDateKey, timers, game?.settings?.timerBell])
+  }, [isToday, hasActiveTimers, activeDateKey, timers, game?.settings?.timerBell, serverProgression, p])
 
   const edit = (slot, k, v) => {
     setP((x) => ({ ...x, [slot]: { ...x[slot], [k]: v } }))
@@ -721,10 +764,18 @@ function PlanEditor({
 
   const save = () => persistPlan(p, true)
 
-  const startQuest = (slot) => {
+  const startQuest = async (slot) => {
     const item = p[slot]
     if (!item) return
     bellRungRef.current.delete(slot)
+    setQuestNotice(null)
+    if (serverProgression && isToday && typeof acceptDailyQuest === 'function') {
+      const res = await acceptDailyQuest(slot, activeDateKey)
+      if (!res?.ok) {
+        setQuestNotice(res?.message || 'Could not start this quest right now.')
+      }
+      return
+    }
     const next = {
       ...timers,
       [slot]: {
@@ -737,10 +788,26 @@ function PlanEditor({
     if (isToday) saveQuestTimers(next, activeDateKey)
   }
 
-  const completeQuest = (slot) => {
+  const completeQuest = async (slot) => {
     const item = p[slot]
     const strictGate = game?.settings?.strictGateVerification ?? true
     if (!item || (strictGate && isGateVerifiedQuest(item, slot))) return
+    setQuestNotice(null)
+    if (serverProgression && isToday && typeof completeDailyQuest === 'function') {
+      const res = await completeDailyQuest(slot, activeDateKey)
+      if (!res?.ok) {
+        const extra = res?.remainingSeconds ? ` (${res.remainingSeconds}s remaining)` : ''
+        setQuestNotice(`${res?.message || QUEST_COPY.tooShort}${extra}`)
+        return
+      }
+      setCompletionToast({
+        slot,
+        title: item.title,
+        xp: Number(res.awardedXp) || 0,
+        rewardPendingApproval: Boolean(res.rewardPendingApproval),
+      })
+      return
+    }
     const rewards = resolveQuestRewards(item, gate, game?.settings?.difficulty)
     const nextPlan = {
       ...p,
@@ -788,12 +855,16 @@ function PlanEditor({
   const dailyMaxMinutes = todayOverview?.dailyLimit?.maxMinutes || null
   const resetMs = msUntilEndOfDay(new Date(nowMs))
 
-  const activeTimerSlot = activeSlots.find(([slot]) => Boolean(timers[slot]?.startedAt))
+  const activeTimerSlot = serverProgression
+    ? activeSlots.find(([slot]) => p?.[slot]?.status === 'active' && Boolean(p?.[slot]?.deadlineAt))
+    : activeSlots.find(([slot]) => Boolean(timers[slot]?.startedAt))
   const activeTimerRemaining = activeTimerSlot
     ? formatCountdown(
-        timers[activeTimerSlot[0]].startedAt
-        + timers[activeTimerSlot[0]].durationMinutes * 60 * 1000
-        - nowMs,
+        serverProgression
+          ? Date.parse(p[activeTimerSlot[0]].deadlineAt) - nowMs
+          : timers[activeTimerSlot[0]].startedAt
+            + timers[activeTimerSlot[0]].durationMinutes * 60 * 1000
+            - nowMs,
       )
     : null
 
@@ -840,6 +911,20 @@ function PlanEditor({
         </div>
       )}
 
+      {/* Quest Notice (e.g., too-short minimum time) */}
+      {questNotice && (
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/35 bg-amber-300/10 px-3.5 py-2.5 text-sm text-ink">
+          <span>{questNotice}</span>
+          <button
+            type="button"
+            onClick={() => setQuestNotice(null)}
+            className="text-xs text-muted hover:text-ink"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Completion Toast */}
       <AnimatePresence>
         {completionToast && (
@@ -852,7 +937,9 @@ function PlanEditor({
           >
             <span>
               <strong>✓ {completionToast.title}</strong> marked complete
-              {completionToast.xp > 0 && <span className="ml-2 font-mono tabular-nums text-amber-200">+{completionToast.xp} XP preview</span>}
+              {completionToast.rewardPendingApproval
+                ? <span className="ml-2 text-xs text-muted">No XP reward yet (awaiting approval)</span>
+                : completionToast.xp > 0 && <span className="ml-2 font-mono tabular-nums text-amber-200">+{completionToast.xp} XP preview</span>}
             </span>
             <button
               type="button"
@@ -880,7 +967,7 @@ function PlanEditor({
               game={game}
               isToday={isToday}
               nowMs={nowMs}
-              timerState={timers[slot]}
+              timerState={serverProgression ? null : timers[slot]}
               commitment={activeCommitment}
               isEditing={Boolean(editingSlots[slot])}
               onToggleEdit={() => setEditingSlots((prev) => ({ ...prev, [slot]: !prev[slot] }))}
@@ -889,6 +976,7 @@ function PlanEditor({
               onCompleteQuest={() => completeQuest(slot)}
               onRetryQuest={() => retryQuest(slot)}
               reduceMotion={reduceMotion}
+              serverProgression={serverProgression}
             />
           )
         })}
@@ -906,7 +994,16 @@ function PlanEditor({
 }
 
 export default function Plan() {
-  const { game, savePlan, auth, refreshServerProgression } = useGameStore()
+  const {
+    game,
+    savePlan,
+    auth,
+    refreshServerProgression,
+    serverProgression,
+    lapsedQuests,
+    restartDailyQuest,
+    acceptDailyQuest,
+  } = useGameStore()
   const reduceMotion = useReducedMotion()
   const [todayOverview, setTodayOverview] = useState(null)
   const [tomorrowOpen, setTomorrowOpen] = useState(false)
@@ -972,8 +1069,17 @@ export default function Plan() {
         },
       }
     }
+    if (serverProgression && game.progress?.dailyQuests?.[today]) {
+      const serverDay = game.progress.dailyQuests[today]
+      return {
+        ...base,
+        ...(serverDay.morning ? { morning: { ...base.morning, ...serverDay.morning } } : {}),
+        ...(serverDay.afternoon ? { afternoon: { ...base.afternoon, ...serverDay.afternoon } } : {}),
+        ...(serverDay.evening ? { evening: { ...base.evening, ...serverDay.evening } } : {}),
+      }
+    }
     return base
-  }, [game, today, todayOverview, gate])
+  }, [game, today, todayOverview, gate, serverProgression])
 
   if (!gate) {
     return (
@@ -1000,6 +1106,40 @@ export default function Plan() {
 
       {!isAvailableOn(game.settings) && (
         <p className="text-sm text-muted">Today is a rest day in your schedule. Practice is still allowed; rest is part of the path.</p>
+      )}
+
+      {serverProgression && Array.isArray(lapsedQuests) && lapsedQuests.length > 0 && (
+        <Panel>
+          <div className="space-y-2">
+            <h2 className="font-display text-base text-ink">Gentle Re-entry</h2>
+            <p className="text-xs text-muted">{QUEST_COPY.lapsed}</p>
+            <div className="space-y-2 pt-1">
+              {lapsedQuests.map((lq) => (
+                <div key={`${lq.dateKey}-${lq.slot}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-xs">
+                  <div>
+                    <span className="font-mono text-muted mr-2">{lq.dateKey} · {lq.slot}</span>
+                    <span className="text-ink font-medium">{lq.title}</span>
+                    {lq.status === 're-entry' && (
+                      <p className="text-muted mt-0.5">{QUEST_COPY.reEntry}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {lq.status === 'lapsed' && typeof restartDailyQuest === 'function' && (
+                      <Btn type="button" variant="ghost" onClick={() => restartDailyQuest(lq.slot, lq.dateKey)}>
+                        Restart gently
+                      </Btn>
+                    )}
+                    {lq.status === 're-entry' && typeof acceptDailyQuest === 'function' && (
+                      <Btn type="button" onClick={() => acceptDailyQuest(lq.slot, lq.dateKey)}>
+                        Accept
+                      </Btn>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Panel>
       )}
 
       <PlanEditor

@@ -21,6 +21,7 @@ const SERVER_TEST_FILES = [
   'server/devConsole.test.js',
   'server/coach.test.js',
   'server/progression.test.js',
+  'server/adminNotify.test.js',
 ]
 
 function parseArgs(argv) {

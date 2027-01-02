@@ -62,4 +62,33 @@ describe('Fix #3: auto-pull cloud save on sign-in', () => {
     expect(state.auth.syncReady).toBe(true)
     expect(state.auth.revision).toBe(5)
   })
+
+  it('sends browser IANA timezone to PUT /api/settings on first sign-in', async () => {
+    useGameStore.setState({
+      auth: null,
+      status: 'new',
+      game: createInitialState({ name: 'Seeker' }),
+      saveSyncPending: false,
+    })
+
+    vi.spyOn(api, 'auth').mockResolvedValue({
+      ok: true,
+      token: 'fresh-token',
+      username: 'tzseeker',
+      user: { username: 'tzseeker', hasSave: false },
+    })
+    const updateSettingsSpy = vi.spyOn(api, 'updateSettings').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'getProgressionToday').mockResolvedValue({
+      ok: true,
+      hasSave: false,
+      serverProgression: false,
+      semanticGates: [],
+    })
+    vi.spyOn(api, 'getSave').mockResolvedValue({ ok: true, state: null })
+
+    const expectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    await useGameStore.getState().signIn('login', 'tzseeker', 'password123')
+
+    expect(updateSettingsSpy).toHaveBeenCalledWith({ timeZone: expectedTz })
+  })
 })

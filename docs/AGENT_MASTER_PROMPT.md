@@ -34,7 +34,7 @@ Then run `git log --oneline -30` and `git status`. Some earlier tasks may alread
 ```
 D-12  Align the plan's morning slot with the recommender ........ NOT APPROVED
 D-14  Off-topic handling (A accept / B advisory note / C tighten taskRelevance). Owner leans: semantic revision request, server-side only ... APPROVED (owner edits)
-D-16  Enforce the ritual's minimum sitting time ................. NOT APPROVED
+D-16  Enforce the ritual's minimum sitting time (ritual only; daily quests use the server wall-clock rule regardless) ................. NOT APPROVED
 D-17  Bounded AI scores may feed the reward policy (ALG-13) ..... APPROVED
 D-18  Quality-to-reward mapping (owner chose 0.8 to 1.2 on XP, CP, AP) ... APPROVED (owner edits)
 D-19  Consent: opt-in, default off (owner chose) ................. APPROVED (owner edits)

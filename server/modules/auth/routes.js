@@ -21,6 +21,8 @@ import {
 } from '../../auth.js'
 import { EmailDeliveryError } from '../../emailService.js'
 import * as tpl from '../../emailTemplates.js'
+import { notifyAdminEvent } from '../adminNotify/service.js'
+import { asClock } from '../../platform/clock.js'
 
 const STATUS = { 'invalid-credentials': 401, 'username-taken': 409, 'email-taken': 409 }
 
@@ -34,6 +36,7 @@ export async function handleAuthRoute({
   otpVerifierSecret,
   appUrl,
   delivery,
+  env = process.env,
   limited,
   readJson,
   send,
@@ -82,6 +85,7 @@ export async function handleAuthRoute({
         return send(res, 401, { error: 'invalid-google-token' })
       }
       let user = findByEmail(db, tokenInfo.email)
+      let createdNew = false
       if (!user) {
         const base = String(tokenInfo.email).split('@')[0].toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 20) || 'seeker'
         const padded = base.length >= 3 ? base : `${base}000`.slice(0, 3)
@@ -90,6 +94,7 @@ export async function handleAuthRoute({
           const created = registerUser(db, candidate, crypto.randomBytes(24).toString('hex'), tokenInfo.email, { clock })
           if (!created.error) {
             user = created
+            createdNew = true
             break
           }
           if (created.error === 'username-taken') {
@@ -100,8 +105,32 @@ export async function handleAuthRoute({
         }
         if (!user) return send(res, 409, { error: 'username-taken' })
       }
-      if (!user.verifiedAt) markVerified(db, user.userId, clock)
-      const verifiedUser = { ...user, verifiedAt: user.verifiedAt || clock.iso() }
+      const clk = asClock(clock)
+      const wasVerified = Boolean(user.verifiedAt)
+      if (!wasVerified) markVerified(db, user.userId, clk)
+      const verifiedUser = { ...user, verifiedAt: user.verifiedAt || clk.iso() }
+      if (createdNew) {
+        await notifyAdminEvent({
+          db,
+          delivery,
+          eventId: `account.registered:${verifiedUser.userId}`,
+          kind: 'account.registered',
+          userId: verifiedUser.userId,
+          clock,
+          env,
+        })
+      }
+      if (!wasVerified) {
+        await notifyAdminEvent({
+          db,
+          delivery,
+          eventId: `account.verified:${verifiedUser.userId}`,
+          kind: 'account.verified',
+          userId: verifiedUser.userId,
+          clock,
+          env,
+        })
+      }
       return send(res, 200, {
         token: issueToken(db, verifiedUser.userId, sessionTtlSeconds, { clock }),
         ...me(verifiedUser),
@@ -114,6 +143,15 @@ export async function handleAuthRoute({
         : verifyUser(db, body.username, body.password)
       if (r.error) return send(res, STATUS[r.error] || 400, { error: r.error })
       if (route.endsWith('/register')) {
+        await notifyAdminEvent({
+          db,
+          delivery,
+          eventId: `account.registered:${r.userId}`,
+          kind: 'account.registered',
+          userId: r.userId,
+          clock,
+          env,
+        })
         let emailDelivery
         try {
           emailDelivery = await sendVerification(r)
@@ -147,6 +185,15 @@ export async function handleAuthRoute({
     if (route.endsWith('/verify')) {
       const uid = consumeVerificationLink(db, body.token, { clock })
       if (!uid) return send(res, 400, { error: 'invalid-or-expired' })
+      await notifyAdminEvent({
+        db,
+        delivery,
+        eventId: `account.verified:${uid}`,
+        kind: 'account.verified',
+        userId: uid,
+        clock,
+        env,
+      })
       return send(res, 200, { ok: true, verified: true })
     }
     if (!validPassword(body.password)) return send(res, 400, { error: 'weak-password' })
@@ -186,6 +233,15 @@ export async function handleAuthRoute({
       if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'too-many-attempts' })
       const result = consumeVerificationCode(db, user.userId, (await readJson(req)).code, otpVerifierSecret, { clock })
       if (!result.ok) return send(res, result.error === 'too-many-attempts' ? 429 : 400, { error: result.error })
+      await notifyAdminEvent({
+        db,
+        delivery,
+        eventId: `account.verified:${user.userId}`,
+        kind: 'account.verified',
+        userId: user.userId,
+        clock,
+        env,
+      })
       return send(res, 200, { ok: true, verified: true })
     }
     if (route === 'POST /api/auth/resend') {

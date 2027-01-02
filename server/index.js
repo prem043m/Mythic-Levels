@@ -18,6 +18,7 @@ import { handleDevConsoleRoute, isDevConsoleEnabled } from './devconsole/routes.
 import { getDevDb } from './devconsole/devDb.js'
 import { send } from './http/envelope.js'
 import { asClock, systemClock } from './platform/clock.js'
+import { flushAdminNotifyOutbox, getAdminNotifyConfig, startAdminNotifyOutboxTimer } from './modules/adminNotify/service.js'
 import { createGeminiSemanticProvider } from './geminiSemanticProvider.js'
 import { performance } from 'node:perf_hooks'
 
@@ -71,6 +72,9 @@ const API_INDEX = {
     { method: 'GET', path: '/api/progression/health', access: 'bearer', description: 'Get live AI evaluator and quest generator status.' },
     { method: 'GET', path: '/api/progression/today', access: 'bearer', description: 'Get server-owned daily progression summary.' },
     { method: 'POST', path: '/api/progression/stage-submissions', access: 'bearer', description: 'Submit a stage attempt to server-owned progression.' },
+    { method: 'POST', path: '/api/progression/quests/accept', access: 'bearer', description: 'Accept a server-owned daily quest slot and start its server timer.' },
+    { method: 'POST', path: '/api/progression/quests/restart', access: 'bearer', description: 'Restart a lapsed daily quest into re-entry state.' },
+    { method: 'POST', path: '/api/progression/quests/complete', access: 'bearer', description: 'Complete a server-owned daily quest slot after minimum sitting time.' },
   ],
 }
 
@@ -335,6 +339,10 @@ export function createApp({
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean)
 
+  const normalizedOutboxClock = asClock(commitmentClock)
+  let lastOutboxCheckMs = normalizedOutboxClock.nowMs()
+  let outboxFlushInFlight = false
+
   return async (req, res) => {
     res._requestId = crypto.randomUUID()
     const reqOrigin = typeof req.headers?.origin === 'string' ? req.headers.origin.trim().replace(/\/+$/, '') : ''
@@ -378,6 +386,25 @@ export function createApp({
           }
         } catch {
           // ignore devDb lookup errors
+        }
+      }
+
+      const adminCfg = getAdminNotifyConfig(semanticLabEnv)
+      const nowMs = normalizedOutboxClock.nowMs()
+      if (adminCfg.enabled && !outboxFlushInFlight && nowMs - lastOutboxCheckMs >= 60_000) {
+        lastOutboxCheckMs = nowMs
+        outboxFlushInFlight = true
+        try {
+          await flushAdminNotifyOutbox({
+            db: activeDb,
+            delivery,
+            clock: normalizedOutboxClock,
+            env: semanticLabEnv,
+          })
+        } catch {
+          // Best-effort outbox retry
+        } finally {
+          outboxFlushInFlight = false
         }
       }
 
@@ -426,6 +453,7 @@ export function createApp({
         otpVerifierSecret,
         appUrl,
         delivery,
+        env: semanticLabEnv,
         limited,
         readJson,
         send,
@@ -454,6 +482,7 @@ export function createApp({
         db: activeDb,
         clock: commitmentClock,
         env: semanticLabEnv,
+        delivery,
         getSemanticProvider,
         approvalOverride: progressionApprovalOverride,
         readJson,
@@ -511,5 +540,9 @@ if (isMain) {
   if (process.env.NODE_ENV === 'production') assertEmailConfig()
   const port = Number(process.env.PORT) || 8787
   const staticDir = path.resolve('dist')
-  http.createServer(createApp({ staticDir })).listen(port, () => console.log(`Mythic Levels API on http://localhost:${port}`))
+  const sharedDb = openDb(undefined, resolveSessionTtlSeconds(), systemClock)
+  const sharedDelivery = createEmailProvider()
+  const app = createApp({ db: sharedDb, emailProvider: sharedDelivery, staticDir })
+  startAdminNotifyOutboxTimer({ db: sharedDb, delivery: sharedDelivery, clock: systemClock })
+  http.createServer(app).listen(port, () => console.log(`Mythic Levels API on http://localhost:${port}`))
 }

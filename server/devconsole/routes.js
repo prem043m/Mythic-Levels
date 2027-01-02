@@ -1,6 +1,8 @@
 import { renderConsoleHtml } from './ui.js'
 import { getDevDb, cleanupUser } from './devDb.js'
 import { runScenario } from './scenarios.js'
+import { createEmailProvider } from '../emailService.js'
+import { getAdminNotifyHealth, notifyAdminEvent } from '../modules/adminNotify/service.js'
 import { registerUser, issueToken, markVerified } from '../auth.js'
 import { devClock } from '../platform/clock.js'
 import { SEMANTIC_JUDGE_GOLDEN_SET } from '../progression/semanticJudgeGoldenSet.js'
@@ -83,6 +85,26 @@ export async function handleDevConsoleRoute({
       geminiModel,
       emailTransport: env.MAIL_TRANSPORT || 'console-log / simulated',
       semanticGates: getSemanticGatesStatus({ db, env }),
+      adminNotify: getAdminNotifyHealth({ db, env }),
+    })
+  }
+
+  // Send a test admin notification using configured email transport (or report disabled)
+  if (url.pathname === '/__dev/api/admin-notify/test' && req.method === 'POST') {
+    const delivery = createEmailProvider(env)
+    const eventId = `admin.test:${clock.nowMs()}`
+    const result = await notifyAdminEvent({
+      db,
+      delivery,
+      eventId,
+      kind: 'admin.test',
+      userId: null,
+      clock,
+      env,
+    })
+    return send(res, 200, {
+      ...result,
+      health: getAdminNotifyHealth({ db, env }),
     })
   }
 
